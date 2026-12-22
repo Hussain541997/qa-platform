@@ -1,0 +1,16 @@
+{
+  "name": "qa-platform",
+  "private": true,
+  "version": "0.1.0",
+  "description": "AI-driven QA automation platform: PRD to generated test scripts and CI/CD",
+  "workspaces": [
+    "backend",
+    "frontend"
+  ],
+  "scripts": {
+    "dev:backend": "npm run dev -w backend",
+    "dev:frontend": "npm run dev -w frontend",
+    "build": "npm run build -w frontend",
+    "typecheck": "npm run typecheck -w backend && npm run typecheck -w frontend"
+  }
+}

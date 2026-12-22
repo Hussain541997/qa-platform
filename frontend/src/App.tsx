@@ -1,0 +1,770 @@
+import { useCallback, useEffect, useMemo, useState } from 'react';
+import { api, type Project, type ProjectSummary } from './api';
+
+const STEPS = ['Start', 'PRD', 'Stories', 'Test Cases', 'Framework', 'Scripts', 'CI/CD', 'Execute', 'Report'];
+
+interface Story {
+  id: string;
+  title?: string;
+  story: string;
+  acceptanceCriteria?: string[];
+  priority?: string;
+}
+interface TestCase {
+  id: string;
+  title: string;
+  storyId?: string;
+  priority?: string;
+  type?: string;
+  preconditions?: string[];
+  steps?: string[];
+  expectedResults?: string[];
+}
+interface TestCases {
+  scenarios?: Array<{ id: string; title: string; technique?: string }>;
+  testCases?: TestCase[];
+}
+
+interface Toast {
+  id: number;
+  message: string;
+  kind: 'ok' | 'error';
+}
+
+export default function App() {
+  const [view, setView] = useState<'home' | 'wizard'>('home');
+  const [projects, setProjects] = useState<ProjectSummary[]>([]);
+  const [step, setStep] = useState(0);
+  const [project, setProject] = useState<Project | null>(null);
+  const [busy, setBusy] = useState(false);
+  const [busyLabel, setBusyLabel] = useState('');
+  const [toasts, setToasts] = useState<Toast[]>([]);
+  const [llm, setLlm] = useState('');
+
+  // wizard state
+  const [appName, setAppName] = useState('');
+  const [targetUrl, setTargetUrl] = useState('');
+  const [prdText, setPrdText] = useState('');
+  const [prdUrl, setPrdUrl] = useState('');
+  const [file, setFile] = useState<File | null>(null);
+  const [repoUrl, setRepoUrl] = useState('');
+  const [appType, setAppType] = useState('web');
+  const [teamLanguage, setTeamLanguage] = useState('typescript');
+  const [selectedFramework, setSelectedFramework] = useState('');
+  const [ciSystem, setCiSystem] = useState('github-actions');
+  const [openFile, setOpenFile] = useState('');
+  const [expandedCase, setExpandedCase] = useState('');
+
+  const loadProjects = useCallback(async () => {
+    try {
+      setProjects(await api.listProjects());
+    } catch { /* backend may be offline */ }
+  }, []);
+
+  useEffect(() => {
+    api.health().then((h) => setLlm(h.llm)).catch(() => setLlm('backend offline'));
+    loadProjects();
+  }, [loadProjects]);
+
+  const toast = useCallback((message: string, kind: 'ok' | 'error' = 'ok') => {
+    const id = Date.now() + Math.random();
+    setToasts((t) => [...t, { id, message, kind }]);
+    setTimeout(() => setToasts((t) => t.filter((x) => x.id !== id)), 4000);
+  }, []);
+
+  const stories = useMemo(() => {
+    const s = project?.stories;
+    return Array.isArray(s) ? (s as Story[]) : [];
+  }, [project]);
+
+  const cases = useMemo(() => {
+    const c = project?.testCases as TestCases | undefined;
+    return c?.testCases ?? [];
+  }, [project]);
+
+  const recommendations = project?.recommendation ?? [];
+  const files = [...(project?.scripts ?? []), ...(project?.ci ?? [])];
+
+  async function run(label: string, fn: () => Promise<unknown>, okMsg?: string) {
+    setBusy(true);
+    setBusyLabel(label);
+    try {
+      await fn();
+      if (okMsg) toast(okMsg);
+    } catch (e) {
+      toast(e instanceof Error ? e.message : String(e), 'error');
+    } finally {
+      setBusy(false);
+      setBusyLabel('');
+    }
+  }
+
+  async function refresh() {
+    if (project) setProject(await api.getProject(project.id));
+    await loadProjects();
+  }
+
+  function openProject(id: string) {
+    run('Loading project…', async () => {
+      const p = await api.getProject(id);
+      setProject(p);
+      setAppName(p.appName ?? '');
+      setTargetUrl(p.targetUrl ?? '');
+      setSelectedFramework(p.framework ?? '');
+      const rec = p.recommendation?.[0]?.framework;
+      if (!selectedFramework && rec) setSelectedFramework(rec);
+      // Resume at the first incomplete step (computed from the freshly loaded project).
+      const caseCount = (p.testCases as TestCases | undefined)?.testCases?.length ?? 0;
+      const idx =
+        !p.prd ? 1 :
+        !Array.isArray(p.stories) || p.stories.length === 0 ? 2 :
+        caseCount === 0 ? 3 :
+        !(p.scripts?.length) ? 5 :
+        !(p.ci?.length) ? 6 :
+        !p.execution ? 7 : 8;
+      setStep(idx);
+      setView('wizard');
+    });
+  }
+
+  function newProject() {
+    setProject(null);
+    setStep(0);
+    setAppName('');
+    setTargetUrl('');
+    setPrdText('');
+    setPrdUrl('');
+    setFile(null);
+    setSelectedFramework('');
+    setOpenFile('');
+    setExpandedCase('');
+    setView('wizard');
+  }
+
+  const canNext = [
+    Boolean(project),
+    Boolean(project?.prd),
+    stories.length > 0,
+    cases.length > 0,
+    Boolean(selectedFramework || project?.framework),
+    (project?.scripts?.length ?? 0) > 0,
+    true,
+    Boolean(project?.execution?.stats || project?.execution?.reason),
+    false
+  ][step];
+
+  /* ---------------------------------- HOME ---------------------------------- */
+  if (view === 'home') {
+    return (
+      <div className="home">
+        <header className="home-header">
+          <div>
+            <h1>QA Platform</h1>
+            <p className="muted">PRD → Stories → Test Cases → Framework → Scripts → CI/CD → Execution → Report</p>
+          </div>
+          <div className="row">
+            <span className="llm-badge">LLM: {llm}</span>
+            <button className="primary" onClick={newProject}>+ New project</button>
+          </div>
+        </header>
+
+        {toasts.map((t) => <div key={t.id} className={`toast ${t.kind}`}>{t.message}</div>)}
+        {busy && <div className="busy-overlay"><div className="spinner" />{busyLabel}</div>}
+
+        <div className="project-grid">
+          {projects.map((p) => (
+            <button key={p.id} className="project-card" onClick={() => openProject(p.id)}>
+              <div className="project-card-head">
+                <strong>{p.appName ?? 'Untitled project'}</strong>
+                {p.framework && <span className="badge">{p.framework}</span>}
+              </div>
+              <div className="project-card-meta muted">
+                {new Date(p.createdAt).toLocaleDateString()}
+              </div>
+              <div className="project-card-stats">
+                <span>{p.stories} stories</span>
+                <span>{p.testCases} cases</span>
+                {p.hasScripts && <span className="ok">scripts ✓</span>}
+                {p.hasCi && <span className="ok">ci ✓</span>}
+                {p.executed && <span className="ok">executed ✓</span>}
+                {p.pullRequest && <span className="badge pr">PR</span>}
+              </div>
+            </button>
+          ))}
+          {projects.length === 0 && (
+            <div className="empty-state">
+              <p className="muted">No projects yet. Create one to start the pipeline.</p>
+            </div>
+          )}
+        </div>
+      </div>
+    );
+  }
+
+  /* --------------------------------- WIZARD --------------------------------- */
+  return (
+    <div className="layout">
+      <aside className="sidebar">
+        <button className="back-btn" onClick={() => { setView('home'); loadProjects(); }}>← Projects</button>
+        <h1>{project?.appName ?? 'QA Platform'}</h1>
+        <p className="muted">{project ? `id: ${project.id.slice(0, 8)}` : 'new project'}</p>
+        <nav>
+          {STEPS.map((s, i) => (
+            <button
+              key={s}
+              className={`step-btn ${i === step ? 'active' : ''} ${i < step ? 'done' : ''}`}
+              onClick={() => setStep(i)}
+              disabled={!project && i > 0}
+            >
+              <span className="step-num">{i < step ? '✓' : i + 1}</span> {s}
+            </button>
+          ))}
+        </nav>
+        <div className="sidebar-footer">
+          <span className="llm-badge">LLM: {llm}</span>
+          {project?.pullRequest && (
+            <a className="pr-link" href={project.pullRequest.url} target="_blank" rel="noreferrer">
+              PR #{project.pullRequest.number} ↗
+            </a>
+          )}
+        </div>
+      </aside>
+
+      <main className="content">
+        {toasts.map((t) => <div key={t.id} className={`toast ${t.kind}`}>{t.message}</div>)}
+        {busy && <div className="busy-bar"><div className="spinner small" />{busyLabel}</div>}
+
+        {step === 0 && (
+          <section>
+            <h2>Start a project</h2>
+            <p className="muted">Name the application under test and optionally set the URL generated tests should target.</p>
+            <label className="field-label">Application name</label>
+            <input
+              placeholder="e.g. Checkout Service"
+              value={appName}
+              onChange={(e) => setAppName(e.target.value)}
+            />
+            <label className="field-label">Target app URL <span className="muted">(optional — used as BASE_URL at execution)</span></label>
+            <input
+              placeholder="https://staging.example.com"
+              value={targetUrl}
+              onChange={(e) => setTargetUrl(e.target.value)}
+            />
+            <button
+              className="primary"
+              disabled={busy}
+              onClick={() =>
+                run('Creating project…', async () => {
+                  setProject(await api.createProject(appName || undefined, targetUrl || undefined));
+                  await next();
+                }, 'Project created')
+              }
+            >
+              Create project
+            </button>
+          </section>
+        )}
+
+        {step === 1 && project && (
+          <section>
+            <h2>Upload PRD</h2>
+            <p className="muted">PDF, DOCX, TXT or Markdown — paste text, or fetch from a public URL.</p>
+            <div className="upload-zone" onDragOver={(e) => e.preventDefault()}>
+              <input type="file" accept=".pdf,.docx,.txt,.md" onChange={(e) => setFile(e.target.files?.[0] ?? null)} />
+              <button
+                className="primary"
+                disabled={!file || busy}
+                onClick={() =>
+                  run('Uploading PRD…', async () => {
+                    await api.uploadPrd(project.id, file!);
+                    await refresh();
+                    await next();
+                  }, 'PRD uploaded')
+                }
+              >
+                Upload file
+              </button>
+            </div>
+            <div className="divider">or</div>
+            <label className="field-label">Fetch from URL</label>
+            <div className="row">
+              <input
+                placeholder="https://docs.example.com/prd"
+                value={prdUrl}
+                onChange={(e) => setPrdUrl(e.target.value)}
+              />
+              <button
+                className="ghost"
+                disabled={!prdUrl.trim() || busy}
+                onClick={() =>
+                  run('Fetching PRD…', async () => {
+                    await api.prdFromUrl(project.id, prdUrl.trim());
+                    await refresh();
+                    await next();
+                  }, 'PRD fetched')
+                }
+              >
+                Fetch
+              </button>
+            </div>
+            <label className="field-label">Paste text</label>
+            <textarea
+              rows={8}
+              placeholder="Paste PRD content here…"
+              value={prdText}
+              onChange={(e) => setPrdText(e.target.value)}
+            />
+            <button
+              className="primary"
+              disabled={!prdText.trim() || busy}
+              onClick={() =>
+                run('Saving PRD…', async () => {
+                  await api.pastePrd(project.id, prdText);
+                  await refresh();
+                  await next();
+                }, 'PRD saved')
+              }
+            >
+              Use pasted text
+            </button>
+            {project.prd && <p className="ok">✓ PRD loaded: {project.prd.fileName} ({project.prd.charCount} chars)</p>}
+          </section>
+        )}
+
+        {step === 2 && project && (
+          <section>
+            <h2>User stories</h2>
+            <p className="muted">Extracted from the PRD with acceptance criteria and priorities.</p>
+            {stories.length === 0 ? (
+              <button
+                className="primary"
+                disabled={busy}
+                onClick={() =>
+                  run('Generating stories…', async () => {
+                    await api.stories(project.id);
+                    await refresh();
+                  }, 'Stories generated')
+                }
+              >
+                Generate stories
+              </button>
+            ) : (
+              <div className="card-list">
+                {stories.map((s, i) => (
+                  <details className="card story-card" key={s.id ?? i} open={i === 0}>
+                    <summary>
+                      <strong>{s.id}</strong>
+                      {s.priority && <span className={`badge pri-${(s.priority ?? '').toLowerCase()}`}>{s.priority}</span>}
+                      <span className="story-title">{s.title ?? s.story?.slice(0, 70)}</span>
+                    </summary>
+                    <div className="card-body">
+                      <p>{s.story}</p>
+                      {s.acceptanceCriteria && (
+                        <ul>
+                          {s.acceptanceCriteria.map((c, j) => <li key={j}>{c}</li>)}
+                        </ul>
+                      )}
+                    </div>
+                  </details>
+                ))}
+              </div>
+            )}
+          </section>
+        )}
+
+        {step === 3 && project && (
+          <section>
+            <h2>Test scenarios & cases</h2>
+            <p className="muted">Equivalence, boundary, negative and state-transition techniques applied per story.</p>
+            {cases.length === 0 ? (
+              <button
+                className="primary"
+                disabled={busy}
+                onClick={() =>
+                  run('Generating test cases…', async () => {
+                    await api.testCases(project.id);
+                    await refresh();
+                  }, 'Test cases generated')
+                }
+              >
+                Generate test cases
+              </button>
+            ) : (
+              <div className="card-list">
+                {cases.map((tc) => (
+                  <details
+                    className="card case-card"
+                    key={tc.id}
+                    open={expandedCase === tc.id}
+                    onToggle={(e) => setExpandedCase((e.target as HTMLDetailsElement).open ? tc.id : '')}
+                  >
+                    <summary>
+                      <strong>{tc.id}</strong>
+                      {tc.priority && <span className={`badge pri-${(tc.priority ?? '').toLowerCase()}`}>{tc.priority}</span>}
+                      {tc.type && <span className="badge">{tc.type}</span>}
+                      <span className="story-title">{tc.title}</span>
+                      <span className="muted case-meta">{tc.storyId}</span>
+                    </summary>
+                    <div className="card-body">
+                      {tc.preconditions && tc.preconditions.length > 0 && (
+                        <>
+                          <h4>Preconditions</h4>
+                          <ul>{tc.preconditions.map((p, i) => <li key={i}>{p}</li>)}</ul>
+                        </>
+                      )}
+                      {tc.steps && (
+                        <>
+                          <h4>Steps</h4>
+                          <ol>{tc.steps.map((s, i) => <li key={i}>{s}</li>)}</ol>
+                        </>
+                      )}
+                      {tc.expectedResults && (
+                        <>
+                          <h4>Expected results</h4>
+                          <ul>{tc.expectedResults.map((r, i) => <li key={i}>{r}</li>)}</ul>
+                        </>
+                      )}
+                    </div>
+                  </details>
+                ))}
+              </div>
+            )}
+          </section>
+        )}
+
+        {step === 4 && project && (
+          <section>
+            <h2>Framework recommendation</h2>
+            <p className="muted">Analyze the codebase repo (GitHub or GitLab) and describe the team — the engine scores frameworks with reasons.</p>
+            <div className="form-grid">
+              <label className="field-label">Repository URL</label>
+              <input
+                placeholder="https://github.com/org/repo or https://gitlab.com/group/repo"
+                value={repoUrl}
+                onChange={(e) => setRepoUrl(e.target.value)}
+              />
+              <div className="row">
+                <select value={appType} onChange={(e) => setAppType(e.target.value)}>
+                  <option value="web">Web UI</option>
+                  <option value="api">API</option>
+                  <option value="mobile">Mobile</option>
+                  <option value="fullstack">Full-stack</option>
+                </select>
+                <select value={teamLanguage} onChange={(e) => setTeamLanguage(e.target.value)}>
+                  <option value="typescript">TypeScript</option>
+                  <option value="javascript">JavaScript</option>
+                  <option value="java">Java</option>
+                  <option value="python">Python</option>
+                  <option value="csharp">C#</option>
+                </select>
+                <button
+                  className="primary"
+                  disabled={busy || !repoUrl.trim()}
+                  onClick={() =>
+                    run('Analyzing repository…', async () => {
+                      const res = await api.analyzeRepo(project.id, repoUrl.trim(), appType, teamLanguage);
+                      setProject({ ...project, recommendation: res.recommendation });
+                      setSelectedFramework(res.recommendation?.[0]?.framework ?? '');
+                      await refresh();
+                    }, 'Repository analyzed')
+                  }
+                >
+                  Analyze repo
+                </button>
+              </div>
+              <button
+                className="ghost"
+                disabled={busy}
+                onClick={() =>
+                  run('Recommending…', async () => {
+                    const res = await api.recommend(project.id, { appType, teamLanguage });
+                    setProject({ ...project, recommendation: res.recommendation });
+                    setSelectedFramework(res.selected ?? '');
+                    await refresh();
+                  }, 'Recommendation ready')
+                }
+              >
+                Recommend without repo
+              </button>
+            </div>
+
+            {recommendations.length > 0 && (
+              <div className="rec-list">
+                {recommendations.map((r) => (
+                  <label key={r.framework} className={`rec ${selectedFramework === r.framework ? 'selected' : ''}`}>
+                    <input
+                      type="radio"
+                      name="framework"
+                      checked={selectedFramework === r.framework}
+                      onChange={() => setSelectedFramework(r.framework)}
+                    />
+                    <div>
+                      <strong>{r.framework}</strong>
+                      <span className={`badge score-${r.score > 30 ? 'high' : r.score > 0 ? 'mid' : 'low'}`}>score {r.score}</span>
+                      {r.reasons.length > 0 && (
+                        <ul>{r.reasons.map((x, i) => <li key={i} className="muted">{x}</li>)}</ul>
+                      )}
+                    </div>
+                  </label>
+                ))}
+              </div>
+            )}
+          </section>
+        )}
+
+        {step === 5 && project && (
+          <section>
+            <h2>Generate scripts</h2>
+            <p className="muted">Framework: <strong>{selectedFramework || project.framework}</strong>. Code follows the detected repo's conventions.</p>
+            {(project.scripts?.length ?? 0) === 0 ? (
+              <button
+                className="primary"
+                disabled={busy}
+                onClick={() =>
+                  run(`Generating ${selectedFramework || project.framework} scripts…`, async () => {
+                    await api.scripts(project.id, selectedFramework || undefined);
+                    await refresh();
+                  }, 'Scripts generated')
+                }
+              >
+                Generate scripts
+              </button>
+            ) : (
+              <div className="file-browser">
+                <div className="file-list">
+                  {project.scripts!.map((f) => (
+                    <div key={f.path} className="file-row">
+                      <button className={openFile === f.path ? 'active' : ''} onClick={() => setOpenFile(f.path)}>
+                        {f.path}
+                      </button>
+                      <button
+                        className="dl-btn"
+                        title="Download file"
+                        onClick={() => {
+                          const blob = new Blob([f.content], { type: 'text/plain' });
+                          const a = document.createElement('a');
+                          a.href = URL.createObjectURL(blob);
+                          a.download = f.path.split('/').pop()!;
+                          a.click();
+                          URL.revokeObjectURL(a.href);
+                        }}
+                      >
+                        ↓
+                      </button>
+                    </div>
+                  ))}
+                </div>
+                <pre className="file-view">{project.scripts!.find((f) => f.path === openFile)?.content ?? project.scripts![0].content}</pre>
+              </div>
+            )}
+          </section>
+        )}
+
+        {step === 6 && project && (
+          <section>
+            <h2>CI/CD pipeline</h2>
+            <div className="row">
+              <select value={ciSystem} onChange={(e) => setCiSystem(e.target.value)}>
+                <option value="github-actions">GitHub Actions</option>
+                <option value="gitlab-ci">GitLab CI</option>
+                <option value="jenkins">Jenkins</option>
+              </select>
+              <button
+                className="primary"
+                disabled={busy}
+                onClick={() =>
+                  run('Generating pipeline…', async () => {
+                    await api.ci(project.id, ciSystem, selectedFramework || project.framework);
+                    await refresh();
+                  }, 'Pipeline generated')
+                }
+              >
+                Generate pipeline
+              </button>
+            </div>
+            {(project.ci?.length ?? 0) > 0 && (
+              <div className="file-browser">
+                <div className="file-list">
+                  {project.ci!.map((f) => (
+                    <div key={f.path} className="file-row">
+                      <button className={openFile === f.path ? 'active' : ''} onClick={() => setOpenFile(f.path)}>
+                        {f.path}
+                      </button>
+                      <button
+                        className="dl-btn"
+                        title="Download file"
+                        onClick={() => {
+                          const blob = new Blob([f.content], { type: 'text/plain' });
+                          const a = document.createElement('a');
+                          a.href = URL.createObjectURL(blob);
+                          a.download = f.path.split('/').pop()!;
+                          a.click();
+                          URL.revokeObjectURL(a.href);
+                        }}
+                      >
+                        ↓
+                      </button>
+                    </div>
+                  ))}
+                </div>
+                <pre className="file-view">{project.ci!.find((f) => f.path === openFile)?.content ?? project.ci![0].content}</pre>
+              </div>
+            )}
+          </section>
+        )}
+
+        {step === 7 && project && (
+          <section>
+            <h2>Execute generated tests</h2>
+            <p className="muted">
+              Runs Playwright specs inside the framework repo (chromium). Other frameworks execute via the generated CI pipeline.
+              {project.targetUrl && <> Target: <code>{project.targetUrl}</code></>}
+            </p>
+            {!project.execution ? (
+              <button
+                className="primary"
+                disabled={busy}
+                onClick={() =>
+                  run('Executing tests — this can take a few minutes…', async () => {
+                    await api.execute(project.id);
+                    await refresh();
+                  }, 'Execution complete')
+                }
+              >
+                Run tests
+              </button>
+            ) : project.execution.supported === false ? (
+              <div className="card"><p className="muted">{project.execution.reason}</p></div>
+            ) : (
+              <>
+                {project.execution.stats && (
+                  <div className="stats-grid">
+                    <div className="stat ok"><strong>{project.execution.stats.expected}</strong>passed</div>
+                    <div className="stat err"><strong>{project.execution.stats.unexpected}</strong>failed</div>
+                    <div className="stat"><strong>{project.execution.stats.flaky}</strong>flaky</div>
+                    <div className="stat"><strong>{project.execution.stats.skipped}</strong>skipped</div>
+                    <div className="stat"><strong>{(project.execution.stats.durationMs / 1000).toFixed(1)}s</strong>duration</div>
+                  </div>
+                )}
+                <p className="muted">
+                  {project.execution.filesWritten} spec file(s) staged
+                  {project.execution.filesSkipped ? `, ${project.execution.filesSkipped} helper file(s) skipped` : ''}
+                  {project.execution.ranAt && ` — ran ${new Date(project.execution.ranAt).toLocaleString()}`}
+                </p>
+                {project.execution.reason && <p className="error-text">{project.execution.reason}</p>}
+                {(project.execution.failures?.length ?? 0) > 0 && (
+                  <table>
+                    <thead><tr><th>Failed test</th><th>File</th><th>Error</th></tr></thead>
+                    <tbody>
+                      {project.execution.failures!.map((f, i) => (
+                        <tr key={i}>
+                          <td>{f.title}</td>
+                          <td className="muted">{f.file}</td>
+                          <td className="muted">{f.error?.slice(0, 200)}</td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                )}
+                <button
+                  className="ghost"
+                  disabled={busy}
+                  onClick={() =>
+                    run('Re-running tests…', async () => {
+                      await api.execute(project.id);
+                      await refresh();
+                    }, 'Execution complete')
+                  }
+                >
+                  Re-run
+                </button>
+              </>
+            )}
+          </section>
+        )}
+
+        {step === STEPS.length - 1 && project && (
+          <section>
+            <h2>Report</h2>
+            <div className="card report-card">
+              <div className="report-grid">
+                <div><span className="muted">Project</span><strong>{project.appName ?? project.id}</strong></div>
+                <div><span className="muted">PRD</span><strong>{project.prd?.fileName} ({project.prd?.charCount} chars)</strong></div>
+                <div><span className="muted">Stories</span><strong>{stories.length}</strong></div>
+                <div><span className="muted">Test cases</span><strong>{cases.length}</strong></div>
+                <div><span className="muted">Framework</span><strong>{selectedFramework || project.framework}</strong></div>
+                <div><span className="muted">Files</span><strong>{files.length}</strong></div>
+                {project.execution?.stats && (
+                  <div><span className="muted">Last run</span><strong>{project.execution.stats.expected}✓ {project.execution.stats.unexpected}✗</strong></div>
+                )}
+                {project.pullRequest && (
+                  <div><span className="muted">PR</span><strong><a href={project.pullRequest.url} target="_blank" rel="noreferrer">#{project.pullRequest.number}</a></strong></div>
+                )}
+              </div>
+            </div>
+            <div className="action-row">
+              <a href={api.reportUrl(project.id)} target="_blank" rel="noreferrer">
+                <button className="ghost" type="button">Open HTML report ↗</button>
+              </a>
+              {!project.pullRequest && (project.scripts?.length ?? 0) > 0 && (
+                <button
+                  className="primary"
+                  disabled={busy}
+                  onClick={() =>
+                    run('Creating pull request…', async () => {
+                      await api.createPR(project.id, project.repo?.repoUrl);
+                      await refresh();
+                    }, 'Pull request created')
+                  }
+                >
+                  Create pull request
+                </button>
+              )}
+              <button
+                className="ghost"
+                onClick={() =>
+                  run('Exporting…', async () => {
+                    const exp = await api.exportFiles(project.id);
+                    const blob = new Blob([JSON.stringify(exp, null, 2)], { type: 'application/json' });
+                    const a = document.createElement('a');
+                    a.href = URL.createObjectURL(blob);
+                    a.download = `${exp.appName ?? exp.projectId}-generated-tests.json`;
+                    a.click();
+                    URL.revokeObjectURL(a.href);
+                    toast('Artifacts exported');
+                  })
+                }
+              >
+                Export artifacts
+              </button>
+            </div>
+            <h3>Traceability</h3>
+            <table>
+              <thead><tr><th>Story</th><th>Test cases</th></tr></thead>
+              <tbody>
+                {stories.map((s) => (
+                  <tr key={s.id}>
+                    <td>{s.id} — {s.title ?? s.story?.slice(0, 60)}</td>
+                    <td>{cases.filter((c) => c.storyId === s.id).length}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </section>
+        )}
+
+        <div className="nav-buttons">
+          <button className="ghost" disabled={step === 0 || busy} onClick={() => setStep((s) => s - 1)}>← Back</button>
+          <div className="step-indicator muted">Step {step + 1} of {STEPS.length}</div>
+          {step < STEPS.length - 1 && (
+            <button className="primary" disabled={!canNext || busy} onClick={() => setStep((s) => s + 1)}>Next →</button>
+          )}
+        </div>
+      </main>
+    </div>
+  );
+
+  async function next() {
+    setStep((s) => Math.min(s + 1, STEPS.length - 1));
+  }
+}

@@ -1,0 +1,100 @@
+const BASE = '/api';
+
+async function req<T>(path: string, options?: RequestInit): Promise<T> {
+  const res = await fetch(`${BASE}${path}`, options);
+  const body = await res.json().catch(() => ({}));
+  if (!res.ok) throw new Error((body as { error?: string }).error ?? `HTTP ${res.status}`);
+  return body as T;
+}
+
+const json = (method: string, data: unknown): RequestInit => ({
+  method,
+  headers: { 'Content-Type': 'application/json' },
+  body: JSON.stringify(data)
+});
+
+export interface ExecutionResult {
+  supported: boolean;
+  framework?: string;
+  reason?: string;
+  stats?: { expected: number; unexpected: number; flaky: number; skipped: number; durationMs: number };
+  failures?: Array<{ title: string; file?: string; error?: string }>;
+  filesWritten?: number;
+  filesSkipped?: number;
+  durationMs?: number;
+  ranAt?: string;
+}
+
+export interface Project {
+  id: string;
+  appName?: string;
+  targetUrl?: string;
+  execution?: ExecutionResult;
+  prd?: { fileName: string; text: string; charCount: number };
+  stories?: unknown;
+  testCases?: unknown;
+  repo?: { repoUrl?: string; detectedFrameworks?: string[]; signals?: { ciSystems?: string[] } };
+  pullRequest?: { url: string; number: number; branch: string };
+  recommendation?: Array<{ framework: string; score: number; reasons: string[] }>;
+  framework?: string;
+  scripts?: Array<{ path: string; content: string }>;
+  ci?: Array<{ path: string; content: string }>;
+}
+
+export interface ProjectSummary {
+  id: string;
+  appName?: string;
+  createdAt: string;
+  framework?: string;
+  prdFile?: string;
+  stories: number;
+  testCases: number;
+  hasScripts: boolean;
+  hasCi: boolean;
+  executed: boolean;
+  pullRequest?: string;
+}
+
+export const api = {
+  health: () => req<{ ok: boolean; llm: string }>('/health'),
+  listProjects: () => req<ProjectSummary[]>('/projects'),
+  createProject: (appName?: string, targetUrl?: string) =>
+    req<Project>('/projects', json('POST', { appName, targetUrl })),
+  execute: (id: string) => req<ExecutionResult>(`/projects/${id}/execute`, { method: 'POST' }),
+  exportFiles: (id: string) =>
+    req<{ projectId: string; appName?: string; files: Array<{ path: string; content: string }> }>(
+      `/projects/${id}/export`
+    ),
+  getProject: (id: string) => req<Project>(`/projects/${id}`),
+  uploadPrd: (id: string, file: File) => {
+    const form = new FormData();
+    form.append('file', file);
+    return req<{ ok: boolean; charCount: number }>(`/projects/${id}/prd`, { method: 'POST', body: form });
+  },
+  pastePrd: (id: string, text: string) =>
+    req<{ ok: boolean; charCount: number }>(`/projects/${id}/prd`, json('POST', { text })),
+  prdFromUrl: (id: string, url: string) =>
+    req<{ ok: boolean; charCount: number }>(`/projects/${id}/prd`, json('POST', { url })),
+  createPR: (id: string, repoUrl?: string) =>
+    req<{ url: string; number: number; branch: string }>(`/projects/${id}/pr`, json('POST', { repoUrl })),
+  reportUrl: (id: string) => `/api/projects/${id}/report`,
+  stories: (id: string) => req<{ stories: unknown }>(`/projects/${id}/stories`, { method: 'POST' }),
+  testCases: (id: string) => req<{ testCases: unknown }>(`/projects/${id}/test-cases`, { method: 'POST' }),
+  analyzeRepo: (id: string, repoUrl: string, appType?: string, teamLanguage?: string) =>
+    req<{ repo: unknown; recommendation: Project['recommendation'] }>(
+      `/projects/${id}/repo`,
+      json('POST', { repoUrl, appType, teamLanguage })
+    ),
+  recommend: (id: string, body: Record<string, unknown>) =>
+    req<{ recommendation: Project['recommendation']; selected: string }>(`/projects/${id}/recommend`, json('POST', body)),
+  scripts: (id: string, framework?: string) =>
+    req<{ framework: string; files: Array<{ path: string; content: string }> }>(
+      `/projects/${id}/scripts`,
+      json('POST', { framework })
+    ),
+  ci: (id: string, ciSystem?: string, framework?: string) =>
+    req<{ files: Array<{ path: string; content: string }> }>(
+      `/projects/${id}/ci`,
+      json('POST', { ciSystem, framework })
+    )
+};
