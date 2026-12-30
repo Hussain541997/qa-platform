@@ -4,6 +4,7 @@ const GITLAB_API = 'https://gitlab.com/api/v4';
 
 interface GlContentItem {
   name: string;
+  path: string;
   type: 'blob' | 'tree';
 }
 
@@ -45,12 +46,13 @@ export async function analyzeGitlabRepo(repoUrl: string, token?: string): Promis
   const branch = project.default_branch ?? 'main';
 
   const tree = await glJson<GlContentItem[]>(
-    `${GITLAB_API}/projects/${encoded}/repository/tree?ref=${encodeURIComponent(branch)}&per_page=100`,
+    `${GITLAB_API}/projects/${encoded}/repository/tree?ref=${encodeURIComponent(branch)}&per_page=100&recursive=true`,
     token
   );
   if (!tree) return fail('Could not list repository tree');
 
-  const names = new Set(tree.map((i) => i.name));
+  const paths = tree.filter((i) => i.type === 'blob').map((i) => i.path).filter(Boolean);
+  const names = new Set(paths.map((p) => p.split('/').pop() ?? p));
   const signals: RepoAnalysis['signals'] = {
     languages: [], hasPlaywright: false, hasCypress: false, hasSelenium: false,
     hasRestAssured: false, hasPytest: false, ciSystems: [], keyFiles: []
@@ -97,13 +99,50 @@ export async function analyzeGitlabRepo(repoUrl: string, token?: string): Promis
   }
 
   if (names.has('.github')) {
-    // GitHub workflows inside a GitLab repo are uncommon; check anyway via tree path prefix.
     signals.ciSystems.push('possible-github-actions');
   }
+
+  // Framework detection + snippets from full tree paths (parity with GitHub analyzer).
+  if (paths.some((p) => /(^|\/)playwright\.config\.[jt]s$/.test(p))) { signals.hasPlaywright = true; detected.add('Playwright'); }
+  if (paths.some((p) => /(^|\/)cypress\.config\.[jt]s$|(^|\/)cypress\.json$/.test(p) || p.startsWith('cypress/'))) { signals.hasCypress = true; detected.add('Cypress'); }
+  if (paths.some((p) => /(^|\/)pytest\.ini$|(^|\/)conftest\.py$/.test(p))) { signals.hasPytest = true; detected.add('pytest'); }
+
+  const snippets = await collectGlSnippets(encoded, branch, paths, file, token);
 
   const [owner, ...rest] = projectPath.split('/');
   return {
     repoUrl, owner, repo: rest.join('/'), defaultBranch: branch,
-    signals, detectedFrameworks: [...detected]
+    signals, detectedFrameworks: [...detected], snippets
   };
+}
+
+const SNIPPET_FILE_RE = /\.(spec|test)\.[jt]sx?$|\.page\.[jt]sx?$|\.(page|po)\.py$|_test\.py$/i;
+const MAX_SNIPPETS = 8;
+const SNIPPET_CHARS = 4000;
+
+function snippetScore(path: string): number {
+  let score = 0;
+  if (/(^|\/)(tests?|e2e|cypress|spec)(\/|$)/i.test(path)) score += 3;
+  if (/page|fixture|pom/i.test(path)) score += 2;
+  if (/\.(spec|test)\./i.test(path)) score += 2;
+  return score;
+}
+
+async function collectGlSnippets(
+  encoded: string,
+  branch: string,
+  paths: string[],
+  file: (p: string) => Promise<string | null>,
+  token?: string
+): Promise<RepoAnalysis['snippets']> {
+  const candidates = paths
+    .filter((p) => SNIPPET_FILE_RE.test(p) && !p.includes('node_modules'))
+    .sort((a, b) => snippetScore(b) - snippetScore(a))
+    .slice(0, MAX_SNIPPETS);
+  const out: NonNullable<RepoAnalysis['snippets']> = [];
+  for (const p of candidates) {
+    const content = await file(p);
+    if (content) out.push({ path: p, content: content.slice(0, SNIPPET_CHARS) });
+  }
+  return out.length ? out : undefined;
 }

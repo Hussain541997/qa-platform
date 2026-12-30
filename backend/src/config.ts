@@ -16,6 +16,13 @@ export const config = {
   githubToken: process.env.GITHUB_TOKEN,
   /** Optional GitLab token for private project analysis. */
   gitlabToken: process.env.GITLAB_TOKEN,
+  /** Optional API token — when set, all /api routes require `Authorization: Bearer <token>`. */
+  apiToken: process.env.API_TOKEN,
+  /** Jira/Confluence credentials for authenticated PRD page fetches (email + API token). */
+  jiraEmail: process.env.JIRA_EMAIL,
+  jiraApiToken: process.env.JIRA_API_TOKEN,
+  confluenceEmail: process.env.CONFLUENCE_EMAIL,
+  confluenceApiToken: process.env.CONFLUENCE_API_TOKEN,
   /**
    * Path to the Playwright runner used to execute generated specs.
    * Defaults to the bundled executor/ workspace inside this repo;

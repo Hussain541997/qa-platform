@@ -1,7 +1,27 @@
 const BASE = '/api';
 
+const TOKEN_KEY = 'tf_api_token';
+
+function authHeaders(): Record<string, string> {
+  const t = localStorage.getItem(TOKEN_KEY);
+  return t ? { Authorization: `Bearer ${t}` } : {};
+}
+
 async function req<T>(path: string, options?: RequestInit): Promise<T> {
-  const res = await fetch(`${BASE}${path}`, options);
+  let res = await fetch(`${BASE}${path}`, {
+    ...options,
+    headers: { ...(options?.headers ?? {}), ...authHeaders() }
+  });
+  if (res.status === 401 && !localStorage.getItem(TOKEN_KEY)) {
+    const token = window.prompt('This server requires an API token:');
+    if (token) {
+      localStorage.setItem(TOKEN_KEY, token.trim());
+      res = await fetch(`${BASE}${path}`, {
+        ...options,
+        headers: { ...(options?.headers ?? {}), ...authHeaders() }
+      });
+    }
+  }
   const body = await res.json().catch(() => ({}));
   if (!res.ok) throw new Error((body as { error?: string }).error ?? `HTTP ${res.status}`);
   return body as T;

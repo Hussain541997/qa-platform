@@ -24,10 +24,27 @@ export async function extractPrdText(filePath: string, originalName: string): Pr
   return text.slice(0, config.prdMaxChars);
 }
 
-/** Fetches a PRD from a public URL (HTML pages are stripped to text). */
+function atlassianAuth(url: string): string | undefined {
+  try {
+    const host = new URL(url).hostname.toLowerCase();
+    const isJira = host.includes('atlassian.net') || host.includes('jira');
+    const isConfluence = host.includes('confluence') || host.includes('wiki');
+    const email = isJira ? config.jiraEmail : isConfluence ? config.confluenceEmail : undefined;
+    const token = isJira ? config.jiraApiToken : isConfluence ? config.confluenceApiToken : undefined;
+    if (email && token) return `Basic ${Buffer.from(`${email}:${token}`).toString('base64')}`;
+  } catch { /* invalid URL — fall through to unauthenticated */ }
+  return undefined;
+}
+
+/** Fetches a PRD from a URL. Public pages work anonymously; Jira/Confluence
+ * pages use configured basic-auth credentials when provided. */
 export async function fetchPrdFromUrl(url: string): Promise<string> {
+  const auth = atlassianAuth(url);
   const res = await fetch(url, {
-    headers: { 'User-Agent': 'qa-platform/0.1' },
+    headers: {
+      'User-Agent': 'qa-platform/0.1',
+      ...(auth ? { Authorization: auth } : {})
+    },
     redirect: 'follow',
     signal: AbortSignal.timeout(30_000)
   });

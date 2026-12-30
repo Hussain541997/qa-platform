@@ -3,6 +3,7 @@ import express from 'express';
 import helmet from 'helmet';
 import { config, llmEnabled } from './config.js';
 import { router } from './routes.js';
+import type { NextFunction, Request, Response } from 'express';
 
 const app = express();
 const startedAt = Date.now();
@@ -36,6 +37,15 @@ app.get('/api/health', (_req, res) => {
     uptimeSec: Math.round((Date.now() - startedAt) / 1000),
     version: '0.2.0'
   });
+});
+
+// Optional API-token gate: when API_TOKEN is configured, all /api routes
+// (except /api/health) require `Authorization: Bearer <token>`.
+app.use('/api', (req: Request, res: Response, next: NextFunction) => {
+  if (!config.apiToken || req.path === '/health') return next();
+  const header = req.headers.authorization ?? '';
+  if (header === `Bearer ${config.apiToken}`) return next();
+  res.status(401).json({ error: 'Unauthorized — valid API token required' });
 });
 
 app.use('/api', router);
