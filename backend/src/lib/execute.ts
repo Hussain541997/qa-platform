@@ -1,4 +1,4 @@
-import { execFile } from 'node:child_process';
+import { execFile, execFileSync } from 'node:child_process';
 import fs from 'node:fs/promises';
 import fsSync from 'node:fs';
 import path from 'node:path';
@@ -44,11 +44,13 @@ function collectFailures(suites: PwSuite[] = [], out: ExecutionResult['failures'
  */
 export async function executeProject(project: Project): Promise<ExecutionResult> {
   const framework = project.framework ?? 'Playwright';
-  if (framework !== 'Playwright') {
-    return { supported: false, framework, reason: `${framework} execution requires its own toolchain — use the generated CI pipeline instead.` };
-  }
   if (!project.scripts?.length) {
     return { supported: false, framework, reason: 'No scripts generated yet' };
+  }
+  if (framework === 'Cypress') return executeCypress(project);
+  if (framework === 'pytest') return executePytest(project);
+  if (framework !== 'Playwright') {
+    return { supported: false, framework, reason: `${framework} execution requires its own toolchain (JDK/Maven/Appium) — use the generated CI pipeline instead.` };
   }
   if (!(await fs.stat(config.execRepoPath).then(() => true).catch(() => false))) {
     return { supported: false, framework, reason: `Execution repo not found at ${config.execRepoPath}` };
@@ -206,4 +208,174 @@ export async function executeProject(project: Project): Promise<ExecutionResult>
       ranAt: new Date().toISOString()
     };
   }
+}
+
+/* ------------------------- Cypress runner ------------------------- */
+
+const CY_RUNNER = path.resolve(process.cwd(), '../cypress-runner');
+
+async function stageAll(project: Project, runnerDir: string, preserve?: string[]): Promise<{ written: number; skipped: number }> {
+  if (preserve) {
+    for (const rel of preserve) {
+      const abs = path.join(runnerDir, rel);
+      if (!abs.startsWith(runnerDir)) continue;
+      await fs.rm(abs, { recursive: true, force: true });
+    }
+  } else {
+    await fs.rm(runnerDir, { recursive: true, force: true });
+  }
+  let written = 0, skipped = 0;
+  for (const file of project.scripts ?? []) {
+    const rel = file.path.replace(/^\.\//, '');
+    if (rel.includes('..') || path.isAbsolute(rel)) { skipped++; continue; }
+    const dest = path.join(runnerDir, rel);
+    await fs.mkdir(path.dirname(dest), { recursive: true });
+    await fs.writeFile(dest, file.content, 'utf8');
+    written++;
+  }
+  return { written, skipped };
+}
+
+interface CyJson {
+  stats?: { tests?: number; passes?: number; failures?: number; pending?: number; duration?: number };
+  results?: Array<{ name?: string; tests?: Array<{ title?: string; tests?: Array<{ status?: string; displayError?: string }> }> }>;
+}
+
+function collectCyFailures(results: CyJson['results'] = []): ExecutionResult['failures'] {
+  const out: NonNullable<ExecutionResult['failures']> = [];
+  for (const spec of results ?? []) {
+    for (const t of spec.tests ?? []) {
+      for (const attempt of t.tests ?? []) {
+        if (attempt.status === 'failed') {
+          out.push({ title: t.title ?? spec.name ?? 'unknown', file: spec.name, error: attempt.displayError?.slice(0, 500) });
+        }
+      }
+    }
+  }
+  return out;
+}
+
+async function ensureCypressInstalled(): Promise<string | null> {
+  const candidates = [
+    path.join(CY_RUNNER, 'node_modules', 'cypress', 'bin', 'cypress'),
+    path.join(CY_RUNNER, 'node_modules', 'cypress', 'bin', 'cypress.cmd')
+  ];
+  const found = candidates.find((p) => fsSync.existsSync(p));
+  if (found) return found;
+  await execFileAsync('npm', ['install', '--no-audit', '--no-fund'], {
+    cwd: CY_RUNNER, shell: process.platform === 'win32', timeout: 15 * 60_000
+  });
+  return candidates.find((p) => fsSync.existsSync(p)) ?? null;
+}
+
+async function executeCypress(project: Project): Promise<ExecutionResult> {
+  const started = Date.now();
+  const staged = project.scripts!.filter((f) => /\.(cy|spec)\.[jt]sx?$/.test(f.path) || /cypress\/e2e\//.test(f.path));
+  const tempProject = { ...project, scripts: staged.length ? staged : project.scripts };
+  // Wipe only generated-spec dirs — never node_modules, config or support files.
+  const { written, skipped } = await stageAll(tempProject, CY_RUNNER, ['cypress/e2e', 'tests', 'cypress/integration']);
+  if (!written) return { supported: false, framework: 'Cypress', reason: 'No runnable Cypress spec files generated', filesWritten: 0, filesSkipped: skipped };
+
+  const cli = await ensureCypressInstalled().catch(() => null);
+  if (!cli) return { supported: false, framework: 'Cypress', reason: 'Cypress install failed in cypress-runner' };
+
+  const env = { ...process.env };
+  if (project.targetUrl) env.BASE_URL = project.targetUrl;
+  try {
+    const { stdout } = await execFileAsync(
+      process.execPath,
+      [cli, 'run', '--browser', 'electron', '--reporter', 'json'],
+      { cwd: CY_RUNNER, env, timeout: config.execTimeoutMs, maxBuffer: 64 * 1024 * 1024 }
+    );
+    const jsonStart = stdout.indexOf('{');
+    const report = JSON.parse(stdout.slice(jsonStart)) as CyJson;
+    const s = report.stats ?? {};
+    return {
+      supported: true, framework: 'Cypress',
+      stats: { expected: s.passes ?? 0, unexpected: s.failures ?? 0, flaky: 0, skipped: s.pending ?? 0, durationMs: s.duration ?? Date.now() - started },
+      failures: collectCyFailures(report.results),
+      filesWritten: written, filesSkipped: skipped,
+      durationMs: Date.now() - started, ranAt: new Date().toISOString()
+    };
+  } catch (error) {
+    const e = error as { stdout?: string; message?: string };
+    try {
+      const jsonStart = (e.stdout ?? '').indexOf('{');
+      const report = JSON.parse((e.stdout ?? '').slice(jsonStart)) as CyJson;
+      const s = report.stats ?? {};
+      return {
+        supported: true, framework: 'Cypress',
+        stats: { expected: s.passes ?? 0, unexpected: s.failures ?? 0, flaky: 0, skipped: s.pending ?? 0, durationMs: s.duration ?? Date.now() - started },
+        failures: collectCyFailures(report.results),
+        filesWritten: written, filesSkipped: skipped,
+        durationMs: Date.now() - started, ranAt: new Date().toISOString()
+      };
+    } catch {
+      return { supported: true, framework: 'Cypress', reason: `Cypress run failed: ${e.message?.slice(0, 300)}`, filesWritten: written, filesSkipped: skipped, durationMs: Date.now() - started, ranAt: new Date().toISOString() };
+    }
+  }
+}
+
+/* --------------------------- pytest runner --------------------------- */
+
+const PY_RUNNER = path.resolve(process.cwd(), '../python-runner');
+
+function findPython(): string | null {
+  for (const cmd of ['python', 'python3', 'py']) {
+    try {
+      execFileSync(cmd, ['--version'], { stdio: 'pipe', shell: process.platform === 'win32' });
+      return cmd;
+    } catch { /* try next */ }
+  }
+  return null;
+}
+
+async function executePytest(project: Project): Promise<ExecutionResult> {
+  const started = Date.now();
+  const py = findPython();
+  if (!py) {
+    return { supported: false, framework: 'pytest', reason: 'Python not found on this machine � install Python 3 to run pytest specs locally, or use the generated CI pipeline.' };
+  }
+  const venvDir = path.join(PY_RUNNER, '.venv');
+  const venvPython = path.join(venvDir, process.platform === 'win32' ? 'Scripts/python.exe' : 'bin/python');
+  const depsMarker = path.join(PY_RUNNER, '.deps-ok');
+
+  if (!fsSync.existsSync(venvPython)) {
+    await execFileAsync(py, ['-m', 'venv', venvDir], { timeout: 120_000 });
+  }
+  if (!fsSync.existsSync(depsMarker)) {
+    await execFileAsync(venvPython, ['-m', 'pip', 'install', '-q', 'pytest', 'requests', 'httpx'], { timeout: 5 * 60_000 });
+    await fs.writeFile(depsMarker, 'ok');
+  }
+
+  const { written, skipped } = await stageAll(project, path.join(PY_RUNNER, 'tests'));
+  const pyFiles = project.scripts!.filter((f) => f.path.endsWith('.py'));
+  if (!pyFiles.length) {
+    return { supported: false, framework: 'pytest', reason: 'No .py spec files in generated scripts', filesWritten: written, filesSkipped: skipped };
+  }
+
+  const junitPath = path.join(PY_RUNNER, 'junit.xml');
+  try {
+    await execFileAsync(venvPython, ['-m', 'pytest', 'tests', '-q', `--junitxml=${junitPath}`], {
+      cwd: PY_RUNNER, timeout: config.execTimeoutMs, maxBuffer: 16 * 1024 * 1024
+    });
+  } catch { /* pytest exits non-zero on failures � junit still written */ }
+
+  let stats = { expected: 0, unexpected: 0, flaky: 0, skipped: 0 };
+  const failures: NonNullable<ExecutionResult['failures']> = [];
+  try {
+    const xml = await fs.readFile(junitPath, 'utf8');
+    const suite = xml.match(/<testsuite[^>]*>/)?.[0] ?? '';
+    const num = (k: string) => Number(suite.match(new RegExp(`${k}="(\\d+)"`))?.[1] ?? 0);
+    stats = { expected: num('tests') - num('failures') - num('errors') - num('skipped'), unexpected: num('failures') + num('errors'), flaky: 0, skipped: num('skipped') };
+    for (const m of xml.matchAll(/<testcase[^>]*name="([^"]+)"[^>]*>[\s\S]*?<failure[\s\S]*?<\/failure>/g)) {
+      failures.push({ title: m[1], error: undefined });
+    }
+  } catch { /* report missing */ }
+
+  return {
+    supported: true, framework: 'pytest', stats: { ...stats, durationMs: Date.now() - started },
+    failures, filesWritten: written, filesSkipped: skipped,
+    durationMs: Date.now() - started, ranAt: new Date().toISOString()
+  };
 }

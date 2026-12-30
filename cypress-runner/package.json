@@ -1,0 +1,9 @@
+{
+  "name": "qa-platform-cypress-runner",
+  "private": true,
+  "version": "0.1.0",
+  "description": "Bundled Cypress runner for generated QA specs",
+  "devDependencies": {
+    "cypress": "^13.15.2"
+  }
+}
