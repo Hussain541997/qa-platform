@@ -47,6 +47,8 @@ const DATA_DIR = path.resolve(process.cwd(), 'data');
 const DB_FILE = path.join(DATA_DIR, 'qa-platform.db');
 
 const db = new Database(DB_FILE);
+db.pragma('journal_mode = WAL');
+db.pragma('synchronous = NORMAL');
 db.exec(`
   CREATE TABLE IF NOT EXISTS projects (
     id TEXT PRIMARY KEY,
@@ -68,7 +70,14 @@ const projects = new Map<string, Project>();
 const upsert = db.prepare(
   'INSERT INTO projects (id, data) VALUES (?, ?) ON CONFLICT(id) DO UPDATE SET data = excluded.data'
 );
+const remove = db.prepare('DELETE FROM projects WHERE id = ?');
 
+/** Persist a single project (call after mutating it). */
+export function save(project: Project): void {
+  upsert.run(project.id, JSON.stringify(project));
+}
+
+/** Persist all in-memory projects — used for bulk safety nets. */
 export function persist(): void {
   const tx = db.transaction(() => {
     for (const p of projects.values()) upsert.run(p.id, JSON.stringify(p));
@@ -80,7 +89,7 @@ export function createProject(): Project {
   const id = crypto.randomUUID();
   const project: Project = { id, createdAt: new Date().toISOString() };
   projects.set(id, project);
-  persist();
+  save(project);
   return project;
 }
 
@@ -90,4 +99,10 @@ export function getProject(id: string): Project | undefined {
 
 export function listProjects(): Project[] {
   return [...projects.values()].sort((a, b) => b.createdAt.localeCompare(a.createdAt));
+}
+
+export function deleteProject(id: string): boolean {
+  if (!projects.delete(id)) return false;
+  remove.run(id);
+  return true;
 }

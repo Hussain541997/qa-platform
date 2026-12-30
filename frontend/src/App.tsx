@@ -54,6 +54,8 @@ export default function App() {
   const [ciSystem, setCiSystem] = useState('github-actions');
   const [openFile, setOpenFile] = useState('');
   const [expandedCase, setExpandedCase] = useState('');
+  const [search, setSearch] = useState('');
+  const [copied, setCopied] = useState('');
 
   const loadProjects = useCallback(async () => {
     try {
@@ -138,7 +140,27 @@ export default function App() {
     setSelectedFramework('');
     setOpenFile('');
     setExpandedCase('');
+    setSearch('');
     setView('wizard');
+  }
+
+  function deleteProjectCard(id: string, name?: string) {
+    if (!window.confirm(`Delete project "${name ?? id}"? This cannot be undone.`)) return;
+    run('Deleting project…', async () => {
+      await api.deleteProject(id);
+      await loadProjects();
+      toast('Project deleted');
+    });
+  }
+
+  async function copyText(text: string, key: string) {
+    try {
+      await navigator.clipboard.writeText(text);
+      setCopied(key);
+      setTimeout(() => setCopied(''), 1500);
+    } catch {
+      toast('Copy failed', 'error');
+    }
   }
 
   const canNext = [
@@ -171,15 +193,51 @@ export default function App() {
         {toasts.map((t) => <div key={t.id} className={`toast ${t.kind}`}>{t.message}</div>)}
         {busy && <div className="busy-overlay"><div className="spinner" />{busyLabel}</div>}
 
+        {projects.length > 0 && (
+          <input
+            className="project-search"
+            placeholder="Search projects by name, framework or PRD…"
+            value={search}
+            onChange={(e) => setSearch(e.target.value)}
+          />
+        )}
+
         <div className="project-grid">
-          {projects.map((p) => (
-            <button key={p.id} className="project-card" onClick={() => openProject(p.id)}>
+          {projects
+            .filter((p) => {
+              if (!search.trim()) return true;
+              const q = search.toLowerCase();
+              return (
+                (p.appName ?? '').toLowerCase().includes(q) ||
+                (p.framework ?? '').toLowerCase().includes(q) ||
+                (p.prdFile ?? '').toLowerCase().includes(q)
+              );
+            })
+            .map((p) => (
+            <div
+              key={p.id}
+              className="project-card"
+              role="button"
+              tabIndex={0}
+              onClick={() => openProject(p.id)}
+              onKeyDown={(e) => { if (e.key === 'Enter') openProject(p.id); }}
+            >
               <div className="project-card-head">
                 <strong>{p.appName ?? 'Untitled project'}</strong>
-                {p.framework && <span className="badge">{p.framework}</span>}
+                <span className="project-card-actions">
+                  {p.framework && <span className="badge">{p.framework}</span>}
+                  <button
+                    className="icon-btn"
+                    title="Delete project"
+                    onClick={(e) => { e.stopPropagation(); deleteProjectCard(p.id, p.appName); }}
+                  >
+                    ✕
+                  </button>
+                </span>
               </div>
               <div className="project-card-meta muted">
                 {new Date(p.createdAt).toLocaleDateString()}
+                {p.targetUrl && <> · <span className="truncate">{p.targetUrl.replace(/^https?:\/\//, '')}</span></>}
               </div>
               <div className="project-card-stats">
                 <span>{p.stories} stories</span>
@@ -189,11 +247,22 @@ export default function App() {
                 {p.executed && <span className="ok">executed ✓</span>}
                 {p.pullRequest && <span className="badge pr">PR</span>}
               </div>
-            </button>
+            </div>
           ))}
           {projects.length === 0 && (
             <div className="empty-state">
               <p className="muted">No projects yet. Create one to start the pipeline.</p>
+            </div>
+          )}
+          {projects.length > 0 && search.trim() &&
+            projects.filter((p) => {
+              const q = search.toLowerCase();
+              return (p.appName ?? '').toLowerCase().includes(q) ||
+                (p.framework ?? '').toLowerCase().includes(q) ||
+                (p.prdFile ?? '').toLowerCase().includes(q);
+            }).length === 0 && (
+            <div className="empty-state">
+              <p className="muted">No projects match "{search}".</p>
             </div>
           )}
         </div>
@@ -310,9 +379,18 @@ export default function App() {
             <label className="field-label">Paste text</label>
             <textarea
               rows={8}
-              placeholder="Paste PRD content here…"
+              placeholder="Paste PRD content here… (Ctrl+Enter to save)"
               value={prdText}
               onChange={(e) => setPrdText(e.target.value)}
+              onKeyDown={(e) => {
+                if (e.key === 'Enter' && (e.ctrlKey || e.metaKey) && prdText.trim() && !busy) {
+                  run('Saving PRD…', async () => {
+                    await api.pastePrd(project.id, prdText);
+                    await refresh();
+                    await next();
+                  }, 'PRD saved');
+                }
+              }}
             />
             <button
               className="primary"
@@ -349,7 +427,22 @@ export default function App() {
                 Generate stories
               </button>
             ) : (
-              <div className="card-list">
+              <>
+                <div className="row" style={{ marginBottom: 10 }}>
+                  <button
+                    className="ghost"
+                    disabled={busy}
+                    onClick={() =>
+                      run('Regenerating stories…', async () => {
+                        await api.stories(project.id);
+                        await refresh();
+                      }, 'Stories regenerated')
+                    }
+                  >
+                    ↻ Regenerate
+                  </button>
+                </div>
+                <div className="card-list">
                 {stories.map((s, i) => (
                   <details className="card story-card" key={s.id ?? i} open={i === 0}>
                     <summary>
@@ -367,7 +460,8 @@ export default function App() {
                     </div>
                   </details>
                 ))}
-              </div>
+                </div>
+              </>
             )}
           </section>
         )}
@@ -390,7 +484,22 @@ export default function App() {
                 Generate test cases
               </button>
             ) : (
-              <div className="card-list">
+              <>
+                <div className="row" style={{ marginBottom: 10 }}>
+                  <button
+                    className="ghost"
+                    disabled={busy}
+                    onClick={() =>
+                      run('Regenerating test cases…', async () => {
+                        await api.testCases(project.id);
+                        await refresh();
+                      }, 'Test cases regenerated')
+                    }
+                  >
+                    ↻ Regenerate
+                  </button>
+                </div>
+                <div className="card-list">
                 {cases.map((tc) => (
                   <details
                     className="card case-card"
@@ -427,7 +536,8 @@ export default function App() {
                     </div>
                   </details>
                 ))}
-              </div>
+                </div>
+              </>
             )}
           </section>
         )}
@@ -530,7 +640,22 @@ export default function App() {
                 Generate scripts
               </button>
             ) : (
-              <div className="file-browser">
+              <>
+                <div className="row" style={{ marginBottom: 10 }}>
+                  <button
+                    className="ghost"
+                    disabled={busy}
+                    onClick={() =>
+                      run(`Regenerating ${selectedFramework || project.framework} scripts…`, async () => {
+                        await api.scripts(project.id, selectedFramework || undefined);
+                        await refresh();
+                      }, 'Scripts regenerated')
+                    }
+                  >
+                    ↻ Regenerate
+                  </button>
+                </div>
+                <div className="file-browser">
                 <div className="file-list">
                   {project.scripts!.map((f) => (
                     <div key={f.path} className="file-row">
@@ -554,8 +679,25 @@ export default function App() {
                     </div>
                   ))}
                 </div>
-                <pre className="file-view">{project.scripts!.find((f) => f.path === openFile)?.content ?? project.scripts![0].content}</pre>
-              </div>
+                <div className="file-viewer-wrap">
+                  <div className="file-viewer-bar">
+                    <span className="muted">{(project.scripts!.find((f) => f.path === openFile) ?? project.scripts![0]).path}</span>
+                    <button
+                      className="dl-btn"
+                      onClick={() =>
+                        copyText(
+                          (project.scripts!.find((f) => f.path === openFile) ?? project.scripts![0]).content,
+                          'scripts'
+                        )
+                      }
+                    >
+                      {copied === 'scripts' ? '✓ Copied' : '⧉ Copy'}
+                    </button>
+                  </div>
+                  <pre className="file-view">{(project.scripts!.find((f) => f.path === openFile) ?? project.scripts![0]).content}</pre>
+                </div>
+                </div>
+              </>
             )}
           </section>
         )}
@@ -607,7 +749,23 @@ export default function App() {
                     </div>
                   ))}
                 </div>
-                <pre className="file-view">{project.ci!.find((f) => f.path === openFile)?.content ?? project.ci![0].content}</pre>
+                <div className="file-viewer-wrap">
+                  <div className="file-viewer-bar">
+                    <span className="muted">{(project.ci!.find((f) => f.path === openFile) ?? project.ci![0]).path}</span>
+                    <button
+                      className="dl-btn"
+                      onClick={() =>
+                        copyText(
+                          (project.ci!.find((f) => f.path === openFile) ?? project.ci![0]).content,
+                          'ci'
+                        )
+                      }
+                    >
+                      {copied === 'ci' ? '✓ Copied' : '⧉ Copy'}
+                    </button>
+                  </div>
+                  <pre className="file-view">{(project.ci!.find((f) => f.path === openFile) ?? project.ci![0]).content}</pre>
+                </div>
               </div>
             )}
           </section>

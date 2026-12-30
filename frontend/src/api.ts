@@ -44,6 +44,7 @@ export interface Project {
 export interface ProjectSummary {
   id: string;
   appName?: string;
+  targetUrl?: string;
   createdAt: string;
   framework?: string;
   prdFile?: string;
@@ -66,6 +67,7 @@ export const api = {
       `/projects/${id}/export`
     ),
   getProject: (id: string) => req<Project>(`/projects/${id}`),
+  deleteProject: (id: string) => req<{ ok: boolean }>(`/projects/${id}`, { method: 'DELETE' }),
   uploadPrd: (id: string, file: File) => {
     const form = new FormData();
     form.append('file', file);
