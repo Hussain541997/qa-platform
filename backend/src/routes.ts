@@ -20,6 +20,8 @@ import { recommendFrameworks, type RecommendationInput } from './lib/recommend.j
 import { generateStories, generateTestCases, generateScripts, generateCi } from './lib/generate.js';
 import { executeProject } from './lib/execute.js';
 import { healFailures } from './lib/selfheal.js';
+import { apiKeySet, saveApiKey } from './lib/settings.js';
+import { resetClient } from './lib/llm.js';
 import { config } from './config.js';
 import {
   asHttpUrl,
@@ -61,6 +63,18 @@ router.post(
     res.status(201).json(project);
   })
 );
+
+router.get('/settings', (_req, res) => {
+  res.json({ anthropicKeySet: apiKeySet() });
+});
+
+router.post('/settings', (req, res) => {
+  const key = asTrimmedString(req.body?.anthropicApiKey, 500);
+  if (!key) { badRequest(res, 'anthropicApiKey is required'); return; }
+  saveApiKey(key);
+  resetClient();
+  res.json({ ok: true, anthropicKeySet: true });
+});
 
 router.get('/projects', (_req, res) => {
   res.json(

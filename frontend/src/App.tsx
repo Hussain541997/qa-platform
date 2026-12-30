@@ -40,6 +40,8 @@ export default function App() {
   const [busyLabel, setBusyLabel] = useState('');
   const [toasts, setToasts] = useState<Toast[]>([]);
   const [llm, setLlm] = useState('');
+  const [apiKey, setApiKey] = useState('');
+  const [keySet, setKeySet] = useState(false);
 
   // wizard state
   const [appName, setAppName] = useState('');
@@ -66,6 +68,7 @@ export default function App() {
 
   useEffect(() => {
     api.health().then((h) => setLlm(h.llm)).catch(() => setLlm('backend offline'));
+    api.getSettings().then((s) => setKeySet(s.anthropicKeySet)).catch(() => {});
     loadProjects();
   }, [loadProjects]);
 
@@ -192,7 +195,31 @@ export default function App() {
             <p className="sub">PRD → Stories → Test Cases → Framework → Scripts → CI/CD → Execution → Report</p>
           </div>
           <div className="row">
-            <span className="llm-badge">LLM: {llm}</span>
+            <span className="llm-badge" title="LLM mode">{llm}</span>
+            <span className="api-key-box">
+              <input
+                type="password"
+                placeholder={keySet ? 'API key saved — enter to replace' : 'Paste Anthropic API key…'}
+                value={apiKey}
+                onChange={(e) => setApiKey(e.target.value)}
+              />
+              <button
+                className="ghost"
+                disabled={!apiKey.trim() || busy}
+                onClick={() =>
+                  run('Saving API key…', async () => {
+                    await api.setApiKey(apiKey.trim());
+                    setKeySet(true);
+                    setApiKey('');
+                    const h = await api.health();
+                    setLlm(h.llm);
+                    toast('API key saved — real AI generation enabled');
+                  })
+                }
+              >
+                Save key
+              </button>
+            </span>
             <button className="primary" onClick={newProject}>+ New project</button>
           </div>
         </header>

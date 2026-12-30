@@ -3,7 +3,10 @@ import express from 'express';
 import helmet from 'helmet';
 import { config, llmEnabled } from './config.js';
 import { router } from './routes.js';
+import { loadSettings } from './lib/settings.js';
 import type { NextFunction, Request, Response } from 'express';
+
+loadSettings();
 
 const app = express();
 const startedAt = Date.now();

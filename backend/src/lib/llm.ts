@@ -1,7 +1,17 @@
 import Anthropic from '@anthropic-ai/sdk';
 import { config, llmEnabled } from '../config.js';
 
-const client = llmEnabled ? new Anthropic({ apiKey: config.anthropicApiKey, timeout: 120_000, maxRetries: 2 }) : null;
+let client: Anthropic | null = null;
+
+function getClient(): Anthropic | null {
+  if (!config.anthropicApiKey) return null;
+  if (!client) client = new Anthropic({ apiKey: config.anthropicApiKey, timeout: 120_000, maxRetries: 2 });
+  return client;
+}
+
+export function resetClient(): void {
+  client = null;
+}
 
 export interface LlmResult {
   text: string;
@@ -24,12 +34,13 @@ function isRetryable(error: unknown): boolean {
  * demoable end-to-end without a key. Retries transient API failures twice.
  */
 export async function complete(prompt: string, mockFn: () => string): Promise<LlmResult> {
-  if (!client) return { text: mockFn(), mocked: true };
+  const llm = getClient();
+  if (!llm) return { text: mockFn(), mocked: true };
 
   let lastError: unknown;
   for (let attempt = 0; attempt < 3; attempt++) {
     try {
-      const message = await client.messages.create({
+      const message = await llm.messages.create({
         model: config.anthropicModel,
         max_tokens: 8192,
         messages: [{ role: 'user', content: prompt }]

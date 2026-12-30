@@ -560,3 +560,6 @@ tbody tr:hover { background: rgba(24,32,52,0.5); }
   .file-browser { flex-direction: column; }
   .file-list { max-width: none; max-height: 260px; }
 }
+
+.api-key-box { display: flex; gap: 6px; align-items: center; }
+.api-key-box input { width: 210px; padding: 8px 11px; font-size: 12.5px; }
