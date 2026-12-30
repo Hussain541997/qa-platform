@@ -51,7 +51,7 @@ app.use((err: unknown, _req: express.Request, res: express.Response, _next: expr
 });
 
 const server = app.listen(config.port, () => {
-  console.log(`QA Platform backend on http://localhost:${config.port}`);
+  console.log(`TestForge AI backend on http://localhost:${config.port}`);
   console.log(`LLM: ${llmEnabled ? 'Claude API' : 'mock mode (set ANTHROPIC_API_KEY in .env)'}`);
 });
 

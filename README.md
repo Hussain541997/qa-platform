@@ -1,6 +1,6 @@
-# QA Platform
+# TestForge AI
 
-AI-driven QA automation platform: **PRD → user stories → test scenarios/cases → framework recommendation → generated scripts → CI/CD pipeline → report**.
+AI-driven QA automation platform (TestForge AI): **PRD → user stories → test scenarios/cases → framework recommendation → generated scripts → CI/CD pipeline → report**.
 
 ## Stack
 

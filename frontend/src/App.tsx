@@ -183,7 +183,7 @@ export default function App() {
         <header className="home-header">
           <div>
             <p className="home-kicker">AI-driven QA automation</p>
-            <h1>QA Platform</h1>
+            <h1>TestForge AI</h1>
             <p className="sub">PRD → Stories → Test Cases → Framework → Scripts → CI/CD → Execution → Report</p>
           </div>
           <div className="row">
@@ -278,7 +278,7 @@ export default function App() {
     <div className="layout">
       <aside className="sidebar">
         <button className="back-btn" onClick={() => { setView('home'); loadProjects(); }}>← Projects</button>
-        <h1>{project?.appName ?? 'QA Platform'}</h1>
+        <h1>{project?.appName ?? 'TestForge AI'}</h1>
         <p className="muted project-id">{project ? `id: ${project.id.slice(0, 8)}` : 'new project'}</p>
         <div className="progress-track">
           <div className="progress-fill" style={{ width: `${((step + 1) / STEPS.length) * 100}%` }} />
@@ -313,13 +313,34 @@ export default function App() {
         {step === 0 && (
           <section>
             <h2>Start a project</h2>
-            <p className="muted">Name the application under test and optionally set the URL generated tests should target.</p>
+            <p className="muted">Name the application, point at its repo so the AI can analyze the codebase, and set the URL generated tests should target.</p>
             <label className="field-label">Application name</label>
             <input
               placeholder="e.g. Checkout Service"
               value={appName}
               onChange={(e) => setAppName(e.target.value)}
             />
+            <label className="field-label">Codebase repo URL <span className="muted">(optional — GitHub/GitLab, analyzed by AI for better stories, cases and scripts)</span></label>
+            <input
+              placeholder="https://github.com/org/repo"
+              value={repoUrl}
+              onChange={(e) => setRepoUrl(e.target.value)}
+            />
+            <div className="row" style={{ marginTop: 4 }}>
+              <select value={appType} onChange={(e) => setAppType(e.target.value)} aria-label="App type">
+                <option value="web">Web UI</option>
+                <option value="api">API</option>
+                <option value="mobile">Mobile</option>
+                <option value="fullstack">Full-stack</option>
+              </select>
+              <select value={teamLanguage} onChange={(e) => setTeamLanguage(e.target.value)} aria-label="Team language">
+                <option value="typescript">TypeScript</option>
+                <option value="javascript">JavaScript</option>
+                <option value="java">Java</option>
+                <option value="python">Python</option>
+                <option value="csharp">C#</option>
+              </select>
+            </div>
             <label className="field-label">Target app URL <span className="muted">(optional — used as BASE_URL at execution)</span></label>
             <input
               placeholder="https://staging.example.com"
@@ -330,8 +351,19 @@ export default function App() {
               className="primary"
               disabled={busy}
               onClick={() =>
-                run('Creating project…', async () => {
-                  setProject(await api.createProject(appName || undefined, targetUrl || undefined));
+                run(repoUrl.trim() ? 'Creating project & analyzing repository…' : 'Creating project…', async () => {
+                  const p = await api.createProject(appName || undefined, targetUrl || undefined);
+                  setProject(p);
+                  if (repoUrl.trim()) {
+                    try {
+                      const res = await api.analyzeRepo(p.id, repoUrl.trim(), appType, teamLanguage);
+                      setProject({ ...p, recommendation: res.recommendation, repo: res.repo as Project['repo'] });
+                      setSelectedFramework(res.recommendation?.[0]?.framework ?? '');
+                    } catch {
+                      toast('Project created, but repo analysis failed — you can retry at the Framework step', 'error');
+                    }
+                  }
+                  await refresh();
                   await next();
                 }, 'Project created')
               }

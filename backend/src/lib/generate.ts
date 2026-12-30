@@ -30,6 +30,19 @@ async function askJson(project: Project, prompt: string, mock: () => string): Pr
 
 const prdExcerpt = (p: Project) => requirePrd(p).slice(0, 12_000);
 
+/** Short codebase context injected into generation prompts when a repo was analyzed. */
+function repoContext(project: Project): string {
+  const repo = project.repo as RepoAnalysis | undefined;
+  if (!repo || repo.error) return '';
+  const parts: string[] = [];
+  if (repo.detectedFrameworks?.length) parts.push(`frameworks: ${repo.detectedFrameworks.join(', ')}`);
+  if (repo.signals?.ciSystems?.length) parts.push(`CI: ${repo.signals.ciSystems.join(', ')}`);
+  if (repo.signals?.keyFiles?.length) parts.push(`key files: ${repo.signals.keyFiles.slice(0, 15).join(', ')}`);
+  if (repo.signals?.languages?.length) parts.push(`languages: ${repo.signals.languages.join(', ')}`);
+  if (!parts.length) return '';
+  return `\nCODEBASE CONTEXT (analyzed repository — align terminology, flows and technical details with it):\n${parts.join('\n')}\n`;
+}
+
 /* ---------------------------------- stories ---------------------------------- */
 
 export async function generateStories(project: Project): Promise<unknown> {
@@ -41,7 +54,7 @@ Rules:
 - Include "priority" (P0/P1/P2) and a short "rationale".
 - Cover functional, validation/error, boundary and non-functional concerns where the PRD implies them.
 - Return ONLY a JSON array: [{ "id": "US-001", "title": "...", "story": "...", "acceptanceCriteria": [...], "priority": "P0", "rationale": "..." }]
-
+${repoContext(project)}
 PRD:
 """
 ${prdExcerpt(project)}
@@ -84,7 +97,7 @@ Return ONLY JSON:
   "testCases": [{ "id": "TC-001", "scenarioId": "SC-001", "storyId": "US-001", "title": "...", "preconditions": [...], "steps": ["1. ...", "2. ..."], "expectedResults": [...], "priority": "P0|P1|P2", "type": "functional|negative|boundary|regression" }]
 }
 Aim for 3-8 test cases per story. Make steps concrete and automatable.
-
+${repoContext(project)}
 USER STORIES:
 ${stories}`;
 
