@@ -20,7 +20,7 @@ import { recommendFrameworks, type RecommendationInput } from './lib/recommend.j
 import { generateStories, generateTestCases, generateScripts, generateCi } from './lib/generate.js';
 import { executeProject } from './lib/execute.js';
 import { healFailures } from './lib/selfheal.js';
-import { apiKeySet, saveApiKey } from './lib/settings.js';
+import { activeProvider, providerKeySet, saveSettings } from './lib/settings.js';
 import { resetClient } from './lib/llm.js';
 import { config } from './config.js';
 import {
@@ -65,15 +65,22 @@ router.post(
 );
 
 router.get('/settings', (_req, res) => {
-  res.json({ anthropicKeySet: apiKeySet() });
+  res.json({
+    provider: activeProvider(),
+    anthropicKeySet: providerKeySet('anthropic'),
+    openaiKeySet: providerKeySet('openai')
+  });
 });
 
 router.post('/settings', (req, res) => {
-  const key = asTrimmedString(req.body?.anthropicApiKey, 500);
-  if (!key) { badRequest(res, 'anthropicApiKey is required'); return; }
-  saveApiKey(key);
+  const provider = req.body?.provider === 'openai' ? 'openai' : 'anthropic';
+  const key = asTrimmedString(req.body?.apiKey, 500);
+  if (!key) { badRequest(res, 'apiKey is required'); return; }
+  saveSettings(provider === 'openai'
+    ? { llmProvider: 'openai', openaiApiKey: key }
+    : { llmProvider: 'anthropic', anthropicApiKey: key });
   resetClient();
-  res.json({ ok: true, anthropicKeySet: true });
+  res.json({ ok: true, provider, keySet: true });
 });
 
 router.get('/projects', (_req, res) => {

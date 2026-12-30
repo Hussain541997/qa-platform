@@ -77,9 +77,10 @@ export interface ProjectSummary {
 }
 
 export const api = {
-  getSettings: () => req<{ anthropicKeySet: boolean }>('/settings'),
-  setApiKey: (anthropicApiKey: string) =>
-    req<{ ok: boolean; anthropicKeySet: boolean }>('/settings', json('POST', { anthropicApiKey })),
+  getSettings: () =>
+    req<{ provider: string; anthropicKeySet: boolean; openaiKeySet: boolean }>('/settings'),
+  setApiKey: (provider: string, apiKey: string) =>
+    req<{ ok: boolean; provider: string; keySet: boolean }>('/settings', json('POST', { provider, apiKey })),
   health: () => req<{ ok: boolean; llm: string }>('/health'),
   listProjects: () => req<ProjectSummary[]>('/projects'),
   createProject: (appName?: string, targetUrl?: string) =>

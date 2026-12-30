@@ -9,6 +9,10 @@ export const defaultExecRepoPath = path.resolve(here, '../../executor');
 export const config = {
   port: Number(process.env.PORT ?? 4000),
   anthropicApiKey: process.env.ANTHROPIC_API_KEY,
+  /** LLM provider: 'anthropic' | 'openai' */
+  llmProvider: (process.env.LLM_PROVIDER ?? 'anthropic') as 'anthropic' | 'openai',
+  openaiApiKey: process.env.OPENAI_API_KEY,
+  openaiModel: process.env.OPENAI_MODEL ?? 'gpt-4o-mini',
   anthropicModel: process.env.ANTHROPIC_MODEL ?? 'claude-sonnet-4-5-20250929',
   /** Max characters of PRD text sent to the model. */
   prdMaxChars: Number(process.env.PRD_MAX_CHARS ?? 60_000),

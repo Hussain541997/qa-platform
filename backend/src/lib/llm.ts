@@ -13,6 +13,27 @@ export function resetClient(): void {
   client = null;
 }
 
+async function callOpenAI(prompt: string): Promise<string> {
+  const res = await fetch('https://api.openai.com/v1/chat/completions', {
+    method: 'POST',
+    headers: {
+      'Content-Type': 'application/json',
+      Authorization: `Bearer ${config.openaiApiKey}`
+    },
+    body: JSON.stringify({
+      model: config.openaiModel,
+      max_tokens: 8192,
+      messages: [{ role: 'user', content: prompt }]
+    }),
+    signal: AbortSignal.timeout(120_000)
+  });
+  if (!res.ok) throw Object.assign(new Error(`OpenAI ${res.status}`), { status: res.status });
+  const data = (await res.json()) as { choices?: Array<{ message?: { content?: string } }> };
+  const text = data.choices?.[0]?.message?.content;
+  if (!text) throw new Error('OpenAI returned empty response');
+  return text;
+}
+
 export interface LlmResult {
   text: string;
   /** true when the mock fallback produced the output (no API key). */
@@ -34,21 +55,28 @@ function isRetryable(error: unknown): boolean {
  * demoable end-to-end without a key. Retries transient API failures twice.
  */
 export async function complete(prompt: string, mockFn: () => string): Promise<LlmResult> {
-  const llm = getClient();
-  if (!llm) return { text: mockFn(), mocked: true };
+  const provider = config.llmProvider === 'openai' ? 'openai' : 'anthropic';
+  const key = provider === 'openai' ? config.openaiApiKey : config.anthropicApiKey;
+  if (!key) return { text: mockFn(), mocked: true };
 
   let lastError: unknown;
   for (let attempt = 0; attempt < 3; attempt++) {
     try {
-      const message = await llm.messages.create({
-        model: config.anthropicModel,
-        max_tokens: 8192,
-        messages: [{ role: 'user', content: prompt }]
-      });
-      const text = message.content
-        .filter((b): b is Anthropic.TextBlock => b.type === 'text')
-        .map((b) => b.text)
-        .join('\n');
+      const text = provider === 'openai'
+        ? await callOpenAI(prompt)
+        : await (async () => {
+            const llm = getClient();
+            if (!llm) throw new Error('no client');
+            const message = await llm.messages.create({
+              model: config.anthropicModel,
+              max_tokens: 8192,
+              messages: [{ role: 'user', content: prompt }]
+            });
+            return message.content
+              .filter((b): b is Anthropic.TextBlock => b.type === 'text')
+              .map((b) => b.text)
+              .join('\n');
+          })();
       return { text, mocked: false };
     } catch (error) {
       lastError = error;

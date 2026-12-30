@@ -42,6 +42,7 @@ export default function App() {
   const [llm, setLlm] = useState('');
   const [apiKey, setApiKey] = useState('');
   const [keySet, setKeySet] = useState(false);
+  const [provider, setProvider] = useState('anthropic');
 
   // wizard state
   const [appName, setAppName] = useState('');
@@ -68,7 +69,7 @@ export default function App() {
 
   useEffect(() => {
     api.health().then((h) => setLlm(h.llm)).catch(() => setLlm('backend offline'));
-    api.getSettings().then((s) => setKeySet(s.anthropicKeySet)).catch(() => {});
+    api.getSettings().then((s) => { setKeySet(s[s.provider === 'openai' ? 'openaiKeySet' : 'anthropicKeySet']); setProvider(s.provider); }).catch(() => {});
     loadProjects();
   }, [loadProjects]);
 
@@ -197,9 +198,13 @@ export default function App() {
           <div className="row">
             <span className="llm-badge" title="LLM mode">{llm}</span>
             <span className="api-key-box">
+              <select value={provider} onChange={(e) => { setProvider(e.target.value); setKeySet(false); setApiKey(''); }} aria-label="LLM provider" style={{ width: 'auto', padding: '8px 10px', fontSize: 12.5 }}>
+                <option value="anthropic">Claude</option>
+                <option value="openai">OpenAI / Codex</option>
+              </select>
               <input
                 type="password"
-                placeholder={keySet ? 'API key saved — enter to replace' : 'Paste Anthropic API key…'}
+                placeholder={keySet ? 'Key saved — enter to replace' : provider === 'openai' ? 'Paste OpenAI API key…' : 'Paste Anthropic API key…'}
                 value={apiKey}
                 onChange={(e) => setApiKey(e.target.value)}
               />
@@ -208,7 +213,7 @@ export default function App() {
                 disabled={!apiKey.trim() || busy}
                 onClick={() =>
                   run('Saving API key…', async () => {
-                    await api.setApiKey(apiKey.trim());
+                    await api.setApiKey(provider, apiKey.trim());
                     setKeySet(true);
                     setApiKey('');
                     const h = await api.health();
