@@ -85,6 +85,11 @@ export default function App() {
     return c?.testCases ?? [];
   }, [project]);
 
+  const scenarios = useMemo(() => {
+    const c = project?.testCases as TestCases | undefined;
+    return c?.scenarios ?? [];
+  }, [project]);
+
   const recommendations = project?.recommendation ?? [];
   const files = [...(project?.scripts ?? []), ...(project?.ci ?? [])];
 
@@ -519,6 +524,12 @@ export default function App() {
           <section>
             <h2>Test scenarios & cases</h2>
             <p className="muted">Equivalence, boundary, negative and state-transition techniques applied per story.</p>
+            {scenarios.length > 0 && (
+              <p className="muted" style={{ marginBottom: 14 }}>
+                {scenarios.length} scenarios —{' '}
+                {[...new Set(scenarios.map((s) => s.technique).filter(Boolean))].join(', ')}
+              </p>
+            )}
             {cases.length === 0 ? (
               <button
                 className="primary"
@@ -873,18 +884,55 @@ export default function App() {
                     </tbody>
                   </table>
                 )}
-                <button
-                  className="ghost"
-                  disabled={busy}
-                  onClick={() =>
-                    run('Re-running tests…', async () => {
-                      await api.execute(project.id);
-                      await refresh();
-                    }, 'Execution complete')
-                  }
-                >
-                  Re-run
-                </button>
+                {(project.execution.failures?.length ?? 0) > 0 && (
+                  <>
+                    <button
+                      className="primary"
+                      disabled={busy}
+                      onClick={() =>
+                        run('AI is fixing failing specs…', async () => {
+                          const res = await api.selfHeal(project.id);
+                          await refresh();
+                          toast(
+                            res.mocked
+                              ? 'Mock mode — set ANTHROPIC_API_KEY for real self-healing'
+                              : res.updated.length
+                                ? `Fixed ${res.updated.length} file(s): ${res.updated.join(', ')}`
+                                : 'No spec changes suggested'
+                          );
+                        })
+                      }
+                    >
+                      ✨ AI fix failing specs
+                    </button>{' '}
+                    <button
+                      className="ghost"
+                      disabled={busy}
+                      onClick={() =>
+                        run('Re-running tests…', async () => {
+                          await api.execute(project.id);
+                          await refresh();
+                        }, 'Execution complete')
+                      }
+                    >
+                      Re-run
+                    </button>
+                  </>
+                )}
+                {(project.execution.failures?.length ?? 0) === 0 && (
+                  <button
+                    className="ghost"
+                    disabled={busy}
+                    onClick={() =>
+                      run('Re-running tests…', async () => {
+                        await api.execute(project.id);
+                        await refresh();
+                      }, 'Execution complete')
+                    }
+                  >
+                    Re-run
+                  </button>
+                )}
               </>
             )}
           </section>

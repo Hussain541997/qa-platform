@@ -19,6 +19,7 @@ import { renderReport } from './lib/report.js';
 import { recommendFrameworks, type RecommendationInput } from './lib/recommend.js';
 import { generateStories, generateTestCases, generateScripts, generateCi } from './lib/generate.js';
 import { executeProject } from './lib/execute.js';
+import { healFailures } from './lib/selfheal.js';
 import { config } from './config.js';
 import {
   asHttpUrl,
@@ -272,6 +273,45 @@ router.post(
       project.pullRequest = await createPullRequest(project, repoUrl);
       save(project);
       res.json(project.pullRequest);
+    } catch (error) {
+      res.status(422).json({ error: error instanceof Error ? error.message : String(error) });
+    }
+  })
+);
+
+router.patch(
+  '/projects/:id',
+  asyncHandler(async (req, res) => {
+    const project = projectOr404(req, res);
+    if (!project) return;
+    const appName = asTrimmedString(req.body?.appName, 200);
+    if (appName !== undefined) project.appName = appName;
+    const targetUrl = asHttpUrl(req.body?.targetUrl);
+    if (req.body?.targetUrl !== undefined) {
+      if (req.body.targetUrl && !targetUrl) {
+        badRequest(res, 'targetUrl must be a valid http(s) URL');
+        return;
+      }
+      project.targetUrl = targetUrl;
+    }
+    save(project);
+    res.json(project);
+  })
+);
+
+router.post(
+  '/projects/:id/self-heal',
+  asyncHandler(async (req, res) => {
+    const project = projectOr404(req, res);
+    if (!project) return;
+    if (!(project.execution?.failures?.length)) {
+      badRequest(res, 'No execution failures to heal — run tests first');
+      return;
+    }
+    try {
+      const result = await healFailures(project);
+      save(project);
+      res.json(result);
     } catch (error) {
       res.status(422).json({ error: error instanceof Error ? error.message : String(error) });
     }

@@ -62,6 +62,10 @@ export const api = {
   createProject: (appName?: string, targetUrl?: string) =>
     req<Project>('/projects', json('POST', { appName, targetUrl })),
   execute: (id: string) => req<ExecutionResult>(`/projects/${id}/execute`, { method: 'POST' }),
+  selfHeal: (id: string) =>
+    req<{ updated: string[]; mocked: boolean }>(`/projects/${id}/self-heal`, { method: 'POST' }),
+  updateProject: (id: string, body: { appName?: string; targetUrl?: string }) =>
+    req<Project>(`/projects/${id}`, json('PATCH', body)),
   exportFiles: (id: string) =>
     req<{ projectId: string; appName?: string; files: Array<{ path: string; content: string }> }>(
       `/projects/${id}/export`
