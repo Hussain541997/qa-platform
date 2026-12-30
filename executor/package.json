@@ -1,0 +1,12 @@
+{
+  "name": "qa-platform-executor",
+  "private": true,
+  "version": "0.1.0",
+  "description": "Bundled Playwright runner for generated QA specs",
+  "scripts": {
+    "test": "playwright test"
+  },
+  "devDependencies": {
+    "@playwright/test": "^1.49.1"
+  }
+}

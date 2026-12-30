@@ -1,5 +1,10 @@
 import 'dotenv/config';
 import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+
+const here = path.dirname(fileURLToPath(import.meta.url));
+
+export const defaultExecRepoPath = path.resolve(here, '../../executor');
 
 export const config = {
   port: Number(process.env.PORT ?? 4000),
@@ -12,12 +17,13 @@ export const config = {
   /** Optional GitLab token for private project analysis. */
   gitlabToken: process.env.GITLAB_TOKEN,
   /**
-   * Path to the Playwright framework repo used to execute generated specs.
-   * Defaults to the sibling sdet-playwright-enterprise checkout.
+   * Path to the Playwright runner used to execute generated specs.
+   * Defaults to the bundled executor/ workspace inside this repo;
+   * override with EXECUTION_REPO_PATH to use an external framework repo.
    */
   execRepoPath: process.env.EXECUTION_REPO_PATH
     ? path.resolve(process.env.EXECUTION_REPO_PATH)
-    : path.resolve(process.cwd(), '../../sdet-playwright-enterprise'),
+    : defaultExecRepoPath,
   /** Max time for a generated-suite execution run. */
   execTimeoutMs: Number(process.env.EXEC_TIMEOUT_MS ?? 10 * 60_000)
 };

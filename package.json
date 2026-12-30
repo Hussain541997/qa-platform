@@ -5,7 +5,8 @@
   "description": "AI-driven QA automation platform: PRD to generated test scripts and CI/CD",
   "workspaces": [
     "backend",
-    "frontend"
+    "frontend",
+    "executor"
   ],
   "scripts": {
     "dev:backend": "npm run dev -w backend",

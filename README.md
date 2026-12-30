@@ -6,6 +6,7 @@ AI-driven QA automation platform: **PRD → user stories → test scenarios/case
 
 - **Backend** (`backend/`): Node.js + Express + TypeScript, Anthropic Claude API (`@anthropic-ai/sdk`)
 - **Frontend** (`frontend/`): React + Vite + TypeScript wizard UI
+- **Executor** (`executor/`): bundled Playwright runner — generated specs execute here, no external framework repo needed
 - **Generation targets**: Playwright (TS), Cypress, Selenium (Java), REST Assured, pytest, Appium
 - **CI targets**: GitHub Actions, GitLab CI, Jenkins
 
@@ -32,20 +33,20 @@ Without `ANTHROPIC_API_KEY` the platform runs in **mock mode** — every step re
 | 5. Framework | `POST /api/projects/:id/repo` | Analyzes GitHub **or GitLab** repos — detects frameworks/CI, scores recommendations with reasons |
 | 6. Scripts | `POST /api/projects/:id/scripts` | Claude generates framework-specific specs, page objects, fixtures |
 | 7. CI/CD | `POST /api/projects/:id/ci` | Pipeline YAML/Jenkinsfile for the selected CI system |
-| 8. Execute | `POST /api/projects/:id/execute` | Stages generated Playwright specs into `EXECUTION_REPO_PATH` and runs them (chromium), returning pass/fail/flaky stats |
+| 8. Execute | `POST /api/projects/:id/execute` | Stages generated Playwright specs into the bundled `executor/` and runs them (chromium), returning pass/fail/flaky stats |
 | 9. Report | `GET /api/projects/:id` + `/export` + `/report` | Traceability matrix, artifact bundle, self-contained HTML report |
 | —. PR | `POST /api/projects/:id/pr` | Commits generated files to a `qa-generated/*` branch and opens a GitHub PR (requires `GITHUB_TOKEN`) |
 
 ## Execution loop
 
-Generated **Playwright** specs are staged into `tests/generated/<projectId>/` inside the framework repo (`EXECUTION_REPO_PATH`, default: the sibling `sdet-playwright-enterprise` checkout) and executed with the chromium project. `BASE_URL` is overridden by the project's `targetUrl` when set. Results (stats + failure details) are stored on the project and shown in the Execute step. Non-Playwright frameworks report that execution requires their own CI toolchain.
+Generated **Playwright** specs are staged into `tests/generated/<projectId>/` inside the bundled `executor/` workspace (a minimal Playwright + Chromium setup shipped with this repo — it auto-installs npm deps and the browser on first run) and executed with the chromium project. `BASE_URL` is overridden by the project's `targetUrl` when set. Results (stats + failure details) are stored on the project and shown in the Execute step. Non-Playwright frameworks report that execution requires their own CI toolchain. To run specs inside your own framework checkout instead, set `EXECUTION_REPO_PATH`.
 
 ## Persistence & access
 
 - Projects persist to SQLite (`backend/data/qa-platform.db`) across restarts.
 - Set `GITHUB_TOKEN` in `backend/.env` to analyze **private** GitHub repositories and create pull requests.
 - Set `GITLAB_TOKEN` for private GitLab projects.
-- Set `EXECUTION_REPO_PATH` if the Playwright framework repo lives elsewhere.
+- Set `EXECUTION_REPO_PATH` only if you want generated specs to run inside an external Playwright repo instead of the bundled `executor/`.
 
 ## Framework recommendation
 

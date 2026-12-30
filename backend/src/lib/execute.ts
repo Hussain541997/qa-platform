@@ -3,7 +3,7 @@ import fs from 'node:fs/promises';
 import fsSync from 'node:fs';
 import path from 'node:path';
 import { promisify } from 'node:util';
-import { config } from '../config.js';
+import { config, defaultExecRepoPath } from '../config.js';
 import type { ExecutionResult, Project } from './store.js';
 
 const execFileAsync = promisify(execFile);
@@ -33,10 +33,11 @@ function collectFailures(suites: PwSuite[] = [], out: ExecutionResult['failures'
 }
 
 /**
- * Executes generated Playwright specs inside the framework repo
- * (EXECUTION_REPO_PATH, default: sibling sdet-playwright-enterprise checkout).
+ * Executes generated Playwright specs inside the bundled executor/
+ * workspace (or EXECUTION_REPO_PATH when an external framework repo is set).
  * Spec files are staged under tests/generated/<projectId>/ and run with the
  * chromium project; BASE_URL is overridden with the project's targetUrl when set.
+ * The bundled executor auto-installs its npm deps and chromium on first use.
  *
  * Only Playwright is executable locally — other frameworks are expected to run
  * in their own CI pipeline (the generated CI files cover that).
@@ -80,72 +81,121 @@ export async function executeProject(project: Project): Promise<ExecutionResult>
     return { supported: false, framework, reason: 'No runnable *.spec.ts files in generated scripts', filesWritten: 0, filesSkipped: skipped };
   }
 
+  // Invoke the Playwright CLI JS directly — avoids npx/.cmd spawn issues on Windows.
+  // npm workspaces hoist deps to the repo-root node_modules — check both.
+  const cliCandidates = [
+    path.join(config.execRepoPath, 'node_modules', '@playwright', 'test', 'cli.js'),
+    path.join(config.execRepoPath, 'node_modules', 'playwright', 'cli.js'),
+    path.join(config.execRepoPath, '..', 'node_modules', '@playwright', 'test', 'cli.js'),
+    path.join(config.execRepoPath, '..', 'node_modules', 'playwright', 'cli.js')
+  ];
+  let cliPath = cliCandidates.find((p) => fsSync.existsSync(p));
+  if (!cliPath) {
+    if (config.execRepoPath !== defaultExecRepoPath) {
+      return { supported: false, framework, reason: 'Playwright CLI not found in execution repo (run npm install there)' };
+    }
+    // Bundled executor: install workspace deps from the repo root on first use
+    // (npm hoists @playwright/test into the root node_modules).
+    await execFileAsync('npm', ['install', '--no-audit', '--no-fund'], {
+      cwd: path.dirname(config.execRepoPath),
+      shell: process.platform === 'win32',
+      timeout: 10 * 60_000
+    });
+    cliPath = cliCandidates.find((p) => fsSync.existsSync(p));
+    if (!cliPath) {
+      return { supported: false, framework, reason: 'Playwright install failed in bundled executor' };
+    }
+  }
+
   const relStage = path.relative(config.execRepoPath, stageDir).replace(/\\/g, '/');
   const env = { ...process.env };
   if (project.targetUrl) env.BASE_URL = project.targetUrl;
 
-  // Invoke the Playwright CLI JS directly — avoids npx/.cmd spawn issues on Windows.
-  const cliCandidates = [
-    path.join(config.execRepoPath, 'node_modules', '@playwright', 'test', 'cli.js'),
-    path.join(config.execRepoPath, 'node_modules', 'playwright', 'cli.js')
-  ];
-  const cliPath = cliCandidates.find((p) => fsSync.existsSync(p));
-  if (!cliPath) {
-    return { supported: false, framework, reason: 'Playwright CLI not found in execution repo (run npm install there)' };
-  }
-
-  try {
-    const { stdout } = await execFileAsync(
+  const runOnce = () =>
+    execFileAsync(
       process.execPath,
-      [cliPath, 'test', relStage, '--project=chromium', '--reporter=json'],
+      [cliPath as string, 'test', relStage, '--project=chromium', '--reporter=json'],
       { cwd: config.execRepoPath, env, timeout: config.execTimeoutMs, maxBuffer: 64 * 1024 * 1024 }
     );
-    // stdout may contain global-setup logs before the JSON report — parse from the first '{'.
-    const jsonStart = stdout.indexOf('{');
-    const report = JSON.parse(stdout.slice(jsonStart)) as PwJsonReport;
-    const stats = report.stats ?? {};
+
+  const parseReport = (stdout: string | undefined): ExecutionResult | null => {
+    if (!stdout) return null;
+    try {
+      // stdout may contain logs before the JSON report — parse from the first '{'.
+      const jsonStart = stdout.indexOf('{');
+      const report = JSON.parse(stdout.slice(jsonStart)) as PwJsonReport;
+      const stats = report.stats ?? {};
+      return {
+        supported: true,
+        framework,
+        stats: {
+          expected: stats.expected ?? 0,
+          unexpected: stats.unexpected ?? 0,
+          flaky: stats.flaky ?? 0,
+          skipped: stats.skipped ?? 0,
+          durationMs: stats.duration ?? Date.now() - started
+        },
+        failures: collectFailures(report.suites),
+        filesWritten: written,
+        filesSkipped: skipped,
+        durationMs: Date.now() - started,
+        ranAt: new Date().toISOString()
+      };
+    } catch {
+      return null;
+    }
+  };
+
+  const looksLikeMissingBrowser = (text: string) =>
+    /Executable doesn't exist|browserType\.launch|Please run .*install/i.test(text);
+
+  try {
+    const { stdout } = await runOnce();
+    const result = parseReport(stdout);
+    if (result) return result;
     return {
       supported: true,
       framework,
-      stats: {
-        expected: stats.expected ?? 0,
-        unexpected: stats.unexpected ?? 0,
-        flaky: stats.flaky ?? 0,
-        skipped: stats.skipped ?? 0,
-        durationMs: stats.duration ?? Date.now() - started
-      },
-      failures: collectFailures(report.suites),
+      reason: 'Could not parse Playwright JSON report',
       filesWritten: written,
       filesSkipped: skipped,
       durationMs: Date.now() - started,
       ranAt: new Date().toISOString()
     };
   } catch (error) {
-    // Playwright exits non-zero when tests fail — the JSON report is still on stdout.
-    const execErr = error as { stdout?: string; message?: string };
-    if (execErr.stdout) {
+    const execErr = error as { stdout?: string; stderr?: string; message?: string };
+    const parsed = parseReport(execErr.stdout);
+    if (parsed) return parsed;
+
+    // Playwright exits non-zero when tests fail (report already handled above).
+    // If the browser binary is missing, install chromium once and retry.
+    const errText = `${execErr.stdout ?? ''}\n${execErr.stderr ?? ''}\n${execErr.message ?? ''}`;
+    if (looksLikeMissingBrowser(errText)) {
       try {
-        const jsonStart = execErr.stdout.indexOf('{');
-        const report = JSON.parse(execErr.stdout.slice(jsonStart)) as PwJsonReport;
-        const stats = report.stats ?? {};
+        await execFileAsync(process.execPath, [cliPath as string, 'install', 'chromium'], {
+          cwd: config.execRepoPath,
+          timeout: 15 * 60_000,
+          maxBuffer: 16 * 1024 * 1024
+        });
+        const retry = await runOnce();
+        const retried = parseReport(retry.stdout);
+        if (retried) return retried;
+      } catch (retryError) {
+        const retryErr = retryError as { stdout?: string; message?: string };
+        const retried = parseReport(retryErr.stdout);
+        if (retried) return retried;
         return {
           supported: true,
           framework,
-          stats: {
-            expected: stats.expected ?? 0,
-            unexpected: stats.unexpected ?? 0,
-            flaky: stats.flaky ?? 0,
-            skipped: stats.skipped ?? 0,
-            durationMs: stats.duration ?? Date.now() - started
-          },
-          failures: collectFailures(report.suites),
+          reason: `Chromium install/run failed: ${retryErr.message?.slice(0, 300)}`,
           filesWritten: written,
           filesSkipped: skipped,
           durationMs: Date.now() - started,
           ranAt: new Date().toISOString()
         };
-      } catch { /* fall through */ }
+      }
     }
+
     return {
       supported: true,
       framework,

@@ -617,7 +617,7 @@ export default function App() {
           <section>
             <h2>Execute generated tests</h2>
             <p className="muted">
-              Runs Playwright specs inside the framework repo (chromium). Other frameworks execute via the generated CI pipeline.
+              Runs Playwright specs in the bundled executor (chromium, auto-provisioned on first run). Other frameworks execute via the generated CI pipeline.
               {project.targetUrl && <> Target: <code>{project.targetUrl}</code></>}
             </p>
             {!project.execution ? (
