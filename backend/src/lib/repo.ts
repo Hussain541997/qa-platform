@@ -146,6 +146,27 @@ export async function analyzeRepo(repoUrl: string): Promise<RepoAnalysis> {
   // Full recursive tree — one API call gives every path in the repo.
   const treePaths = await fetchTreePaths(owner, repo, branch);
 
+  // Infer languages from file extensions across the whole tree (polyglot repos).
+  if (treePaths) {
+    const EXT_LANG: Record<string, string> = {
+      ts: 'typescript', tsx: 'typescript', mts: 'typescript', cts: 'typescript',
+      js: 'javascript', jsx: 'javascript', mjs: 'javascript', cjs: 'javascript',
+      py: 'python', java: 'java', kt: 'kotlin', kts: 'kotlin', scala: 'scala',
+      go: 'go', rb: 'ruby', cs: 'csharp', php: 'php', rs: 'rust',
+      swift: 'swift', dart: 'dart', ex: 'elixir', exs: 'elixir', hs: 'haskell',
+      lua: 'lua', pl: 'perl', r: 'r', m: 'objective-c', mm: 'objective-c'
+    };
+    const counts = new Map<string, number>();
+    for (const p of treePaths) {
+      const ext = p.split('.').pop()?.toLowerCase() ?? '';
+      const lang = EXT_LANG[ext];
+      if (lang) counts.set(lang, (counts.get(lang) ?? 0) + 1);
+    }
+    const inferred = [...counts.entries()].sort((a, b) => b[1] - a[1]).slice(0, 5).map(([l]) => l);
+    for (const l of inferred) if (!signals.languages.includes(l)) signals.languages.push(l);
+    if (inferred.length) signals.keyFiles.push(`languages: ${inferred.join(', ')} (${treePaths.length} files)`);
+  }
+
   // Framework detection from paths anywhere in the repo (catches nested configs).
   if (treePaths) {
     if (treePaths.some((p) => /(^|\/)playwright\.config\.[jt]s$/.test(p))) {
