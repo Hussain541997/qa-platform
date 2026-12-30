@@ -49,7 +49,7 @@ export default function App() {
   const [file, setFile] = useState<File | null>(null);
   const [repoUrl, setRepoUrl] = useState('');
   const [appType, setAppType] = useState('web');
-  const [teamLanguage, setTeamLanguage] = useState('typescript');
+  const [teamLanguage] = useState('typescript');
   const [selectedFramework, setSelectedFramework] = useState('');
   const [ciSystem, setCiSystem] = useState('github-actions');
   const [openFile, setOpenFile] = useState('');
@@ -338,13 +338,6 @@ export default function App() {
                 <option value="mobile">Mobile</option>
                 <option value="fullstack">Full-stack</option>
               </select>
-              <select value={teamLanguage} onChange={(e) => setTeamLanguage(e.target.value)} aria-label="Team language">
-                <option value="typescript">TypeScript</option>
-                <option value="javascript">JavaScript</option>
-                <option value="java">Java</option>
-                <option value="python">Python</option>
-                <option value="csharp">C#</option>
-              </select>
             </div>
             <label className="field-label">Target app URL <span className="muted">(optional — used as BASE_URL at execution)</span></label>
             <input
@@ -361,7 +354,7 @@ export default function App() {
                   setProject(p);
                   if (repoUrl.trim()) {
                     try {
-                      const res = await api.analyzeRepo(p.id, repoUrl.trim(), appType, teamLanguage);
+                      const res = await api.analyzeRepo(p.id, repoUrl.trim(), appType);
                       setProject({ ...p, recommendation: res.recommendation, repo: res.repo as Project['repo'] });
                       setSelectedFramework(res.recommendation?.[0]?.framework ?? '');
                     } catch {
@@ -620,19 +613,12 @@ export default function App() {
                   <option value="mobile">Mobile</option>
                   <option value="fullstack">Full-stack</option>
                 </select>
-                <select value={teamLanguage} onChange={(e) => setTeamLanguage(e.target.value)}>
-                  <option value="typescript">TypeScript</option>
-                  <option value="javascript">JavaScript</option>
-                  <option value="java">Java</option>
-                  <option value="python">Python</option>
-                  <option value="csharp">C#</option>
-                </select>
                 <button
                   className="primary"
                   disabled={busy || !repoUrl.trim()}
                   onClick={() =>
                     run('Analyzing repository…', async () => {
-                      const res = await api.analyzeRepo(project.id, repoUrl.trim(), appType, teamLanguage);
+                      const res = await api.analyzeRepo(project.id, repoUrl.trim(), appType);
                       setProject({ ...project, recommendation: res.recommendation });
                       setSelectedFramework(res.recommendation?.[0]?.framework ?? '');
                       await refresh();
@@ -647,7 +633,7 @@ export default function App() {
                 disabled={busy}
                 onClick={() =>
                   run('Recommending…', async () => {
-                    const res = await api.recommend(project.id, { appType, teamLanguage });
+                    const res = await api.recommend(project.id, { appType });
                     setProject({ ...project, recommendation: res.recommendation });
                     setSelectedFramework(res.selected ?? '');
                     await refresh();

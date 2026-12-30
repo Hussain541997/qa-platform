@@ -45,7 +45,15 @@ export function recommendFrameworks(input: RecommendationInput): FrameworkRecomm
   }
 
   const appType = input.appType ?? 'web';
-  const lang = input.teamLanguage ?? 'typescript';
+  // Infer team language from analyzed repo signals when not explicitly provided.
+  const repoLang = input.repo?.signals?.languages ?? [];
+  const inferred =
+    repoLang.includes('typescript') || repoLang.includes('javascript') ? 'typescript'
+    : repoLang.includes('java') || repoLang.includes('kotlin') ? 'java'
+    : repoLang.includes('python') ? 'python'
+    : repoLang.includes('csharp') ? 'csharp'
+    : undefined;
+  const lang = input.teamLanguage ?? inferred ?? 'typescript';
 
   if (appType === 'web' || appType === 'fullstack') {
     if (lang === 'typescript' || lang === 'javascript') {
