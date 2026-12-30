@@ -56,6 +56,7 @@ export default function App() {
   const [expandedCase, setExpandedCase] = useState('');
   const [search, setSearch] = useState('');
   const [copied, setCopied] = useState('');
+  const [dragOver, setDragOver] = useState(false);
 
   const loadProjects = useCallback(async () => {
     try {
@@ -181,8 +182,9 @@ export default function App() {
       <div className="home">
         <header className="home-header">
           <div>
+            <p className="home-kicker">AI-driven QA automation</p>
             <h1>QA Platform</h1>
-            <p className="muted">PRD → Stories → Test Cases → Framework → Scripts → CI/CD → Execution → Report</p>
+            <p className="sub">PRD → Stories → Test Cases → Framework → Scripts → CI/CD → Execution → Report</p>
           </div>
           <div className="row">
             <span className="llm-badge">LLM: {llm}</span>
@@ -251,6 +253,7 @@ export default function App() {
           ))}
           {projects.length === 0 && (
             <div className="empty-state">
+              <span className="empty-icon">🧪</span>
               <p className="muted">No projects yet. Create one to start the pipeline.</p>
             </div>
           )}
@@ -276,7 +279,11 @@ export default function App() {
       <aside className="sidebar">
         <button className="back-btn" onClick={() => { setView('home'); loadProjects(); }}>← Projects</button>
         <h1>{project?.appName ?? 'QA Platform'}</h1>
-        <p className="muted">{project ? `id: ${project.id.slice(0, 8)}` : 'new project'}</p>
+        <p className="muted project-id">{project ? `id: ${project.id.slice(0, 8)}` : 'new project'}</p>
+        <div className="progress-track">
+          <div className="progress-fill" style={{ width: `${((step + 1) / STEPS.length) * 100}%` }} />
+        </div>
+        <p className="progress-label">{Math.round(((step + 1) / STEPS.length) * 100)}% complete</p>
         <nav>
           {STEPS.map((s, i) => (
             <button
@@ -338,7 +345,17 @@ export default function App() {
           <section>
             <h2>Upload PRD</h2>
             <p className="muted">PDF, DOCX, TXT or Markdown — paste text, or fetch from a public URL.</p>
-            <div className="upload-zone" onDragOver={(e) => e.preventDefault()}>
+            <div
+              className={`upload-zone${dragOver ? ' drag-over' : ''}`}
+              onDragOver={(e) => { e.preventDefault(); setDragOver(true); }}
+              onDragLeave={() => setDragOver(false)}
+              onDrop={(e) => {
+                e.preventDefault();
+                setDragOver(false);
+                setFile(e.dataTransfer.files?.[0] ?? null);
+              }}
+            >
+              <span className="muted" style={{ fontSize: 13 }}>📄</span>
               <input type="file" accept=".pdf,.docx,.txt,.md" onChange={(e) => setFile(e.target.files?.[0] ?? null)} />
               <button
                 className="primary"
