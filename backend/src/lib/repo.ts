@@ -24,6 +24,8 @@ export interface RepoAnalysis {
   };
   detectedFrameworks: string[];
   packageJson?: { name?: string; dependencies?: Record<string, string>; devDependencies?: Record<string, string> };
+  /** Relevant source snippets (existing tests, page objects) for generation context. */
+  snippets?: Array<{ path: string; content: string }>;
   error?: string;
 }
 
@@ -78,6 +80,7 @@ export async function analyzeRepo(repoUrl: string): Promise<RepoAnalysis> {
   const names = new Set(root.map((i) => i.name));
   const signals = emptySignals();
   const detected = new Set<string>();
+  let pkgJson: RepoAnalysis['packageJson'];
 
   const file = async (p: string) => apiText(`${API}/repos/${owner}/${repo}/contents/${p}?ref=${branch}`);
 
@@ -87,6 +90,7 @@ export async function analyzeRepo(repoUrl: string): Promise<RepoAnalysis> {
     if (pkgText) {
       try {
         const pkg = JSON.parse(pkgText) as RepoAnalysis['packageJson'];
+        pkgJson = pkg;
         const deps = { ...(pkg?.dependencies ?? {}), ...(pkg?.devDependencies ?? {}) };
         if (deps['@playwright/test'] || deps['playwright']) { signals.hasPlaywright = true; detected.add('Playwright'); signals.keyFiles.push('package.json (@playwright/test)'); }
         if (deps['cypress']) { signals.hasCypress = true; detected.add('Cypress'); signals.keyFiles.push('package.json (cypress)'); }
@@ -139,5 +143,74 @@ export async function analyzeRepo(repoUrl: string): Promise<RepoAnalysis> {
     }
   }
 
-  return { repoUrl, owner, repo, defaultBranch: branch, signals, detectedFrameworks: [...detected] };
+  // Full recursive tree — one API call gives every path in the repo.
+  const treePaths = await fetchTreePaths(owner, repo, branch);
+
+  // Framework detection from paths anywhere in the repo (catches nested configs).
+  if (treePaths) {
+    if (treePaths.some((p) => /(^|\/)playwright\.config\.[jt]s$/.test(p))) {
+      signals.hasPlaywright = true; detected.add('Playwright');
+    }
+    if (treePaths.some((p) => /(^|\/)cypress\.config\.[jt]s$|(^|\/)cypress\.json$/.test(p) || p.startsWith('cypress/'))) {
+      signals.hasCypress = true; detected.add('Cypress');
+    }
+    if (treePaths.some((p) => /(^|\/)pytest\.ini$|(^|\/)conftest\.py$/.test(p))) {
+      signals.hasPytest = true; detected.add('pytest');
+    }
+  }
+
+  // Deep context: fetch snippets of existing tests/page objects so generated
+  // scripts reuse real locators, fixtures and conventions.
+  const snippets = treePaths ? await collectSnippets(owner, repo, branch, treePaths) : undefined;
+
+  return {
+    repoUrl, owner, repo, defaultBranch: branch, signals,
+    detectedFrameworks: [...detected],
+    packageJson: pkgJson,
+    snippets
+  };
+}
+
+interface TreeResponse {
+  tree?: Array<{ path: string; type: string }>;
+  truncated?: boolean;
+}
+
+async function fetchTreePaths(owner: string, repo: string, branch: string): Promise<string[] | null> {
+  const data = await apiJson<TreeResponse>(
+    `${API}/repos/${owner}/${repo}/git/trees/${branch}?recursive=1`
+  );
+  if (!data?.tree) return null;
+  return data.tree.filter((n) => n.type === 'blob').map((n) => n.path);
+}
+
+const SNIPPET_FILE_RE = /\.(spec|test)\.[jt]sx?$|\.page\.[jt]sx?$|\.(page|po)\.py$|_test\.py$/i;
+const MAX_SNIPPETS = 8;
+const SNIPPET_CHARS = 4000;
+
+function snippetScore(path: string): number {
+  let score = 0;
+  if (/(^|\/)(tests?|e2e|cypress|spec)(\/|$)/i.test(path)) score += 3;
+  if (/page|fixture|pom/i.test(path)) score += 2;
+  if (/\.(spec|test)\./i.test(path)) score += 2;
+  return score;
+}
+
+async function collectSnippets(
+  owner: string,
+  repo: string,
+  branch: string,
+  paths: string[]
+): Promise<RepoAnalysis['snippets']> {
+  const candidates = paths
+    .filter((p) => SNIPPET_FILE_RE.test(p) && !p.includes('node_modules'))
+    .sort((a, b) => snippetScore(b) - snippetScore(a))
+    .slice(0, MAX_SNIPPETS);
+
+  const out: NonNullable<RepoAnalysis['snippets']> = [];
+  for (const p of candidates) {
+    const content = await apiText(`${API}/repos/${owner}/${repo}/contents/${p}?ref=${branch}`);
+    if (content) out.push({ path: p, content: content.slice(0, SNIPPET_CHARS) });
+  }
+  return out.length ? out : undefined;
 }

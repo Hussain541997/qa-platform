@@ -154,7 +154,11 @@ export async function generateScripts(project: Project, framework: string, repo?
   const cases = JSON.stringify(project.testCases ?? {}).slice(0, 30_000);
   const guidance = FRAMEWORK_GUIDANCE[framework] ?? FRAMEWORK_GUIDANCE['Playwright'];
   const repoCtx = repo && !repo.error
-    ? `Repository signals: detected frameworks [${repo.detectedFrameworks.join(', ')}], CI: [${repo.signals.ciSystems.join(', ')}], key files: [${repo.signals.keyFiles.join(', ')}]. Match the repo's existing conventions.`
+    ? `Repository signals: detected frameworks [${repo.detectedFrameworks.join(', ')}], CI: [${repo.signals.ciSystems.join(', ')}], key files: [${repo.signals.keyFiles.join(', ')}]. Match the repo's existing conventions.` +
+      (repo.snippets?.length
+        ? `\n\nEXISTING TEST/PAGE CODE (reuse their locator strategies, fixtures and naming):\n` +
+          repo.snippets.map((s) => `--- ${s.path} ---\n${s.content.slice(0, 3000)}`).join('\n\n')
+        : '')
     : '';
 
   const prompt = `You are a staff SDET generating production-quality automated tests.
