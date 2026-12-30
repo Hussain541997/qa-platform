@@ -13,15 +13,15 @@ export function resetClient(): void {
   client = null;
 }
 
-async function callOpenAI(prompt: string): Promise<string> {
-  const res = await fetch('https://api.openai.com/v1/chat/completions', {
+async function callOpenAICompatible(prompt: string, baseUrl: string, model: string, apiKey: string): Promise<string> {
+  const res = await fetch(`${baseUrl.replace(/\/$/, '')}/chat/completions`, {
     method: 'POST',
     headers: {
       'Content-Type': 'application/json',
-      Authorization: `Bearer ${config.openaiApiKey}`
+      Authorization: `Bearer ${apiKey}`
     },
     body: JSON.stringify({
-      model: config.openaiModel,
+      model,
       max_tokens: 8192,
       messages: [{ role: 'user', content: prompt }]
     }),
@@ -55,16 +55,18 @@ function isRetryable(error: unknown): boolean {
  * demoable end-to-end without a key. Retries transient API failures twice.
  */
 export async function complete(prompt: string, mockFn: () => string): Promise<LlmResult> {
-  const provider = config.llmProvider === 'openai' ? 'openai' : 'anthropic';
-  const key = provider === 'openai' ? config.openaiApiKey : config.anthropicApiKey;
+  const provider = config.llmProvider === 'openai' ? 'openai' : config.llmProvider === 'custom' ? 'custom' : 'anthropic';
+  const key = provider === 'openai' ? config.openaiApiKey : provider === 'custom' ? config.customApiKey : config.anthropicApiKey;
   if (!key) return { text: mockFn(), mocked: true };
 
   let lastError: unknown;
   for (let attempt = 0; attempt < 3; attempt++) {
     try {
       const text = provider === 'openai'
-        ? await callOpenAI(prompt)
-        : await (async () => {
+        ? await callOpenAICompatible(prompt, 'https://api.openai.com/v1', config.openaiModel, config.openaiApiKey!)
+        : provider === 'custom'
+          ? await callOpenAICompatible(prompt, config.customBaseUrl ?? 'http://localhost:11434/v1', config.customModel ?? 'llama3.1', config.customApiKey ?? 'ollama')
+          : await (async () => {
             const llm = getClient();
             if (!llm) throw new Error('no client');
             const message = await llm.messages.create({

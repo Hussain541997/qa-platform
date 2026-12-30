@@ -43,6 +43,8 @@ export default function App() {
   const [apiKey, setApiKey] = useState('');
   const [keySet, setKeySet] = useState(false);
   const [provider, setProvider] = useState('anthropic');
+  const [customBase, setCustomBase] = useState('');
+  const [customModel, setCustomModel] = useState('');
 
   // wizard state
   const [appName, setAppName] = useState('');
@@ -201,7 +203,14 @@ export default function App() {
               <select value={provider} onChange={(e) => { setProvider(e.target.value); setKeySet(false); setApiKey(''); }} aria-label="LLM provider" style={{ width: 'auto', padding: '8px 10px', fontSize: 12.5 }}>
                 <option value="anthropic">Claude</option>
                 <option value="openai">OpenAI / Codex</option>
+                <option value="custom">Custom (Groq, DeepSeek, Ollama…)</option>
               </select>
+              {provider === 'custom' && (
+                <>
+                  <input style={{ width: 170 }} placeholder="Base URL (…/v1)" value={customBase} onChange={(e) => setCustomBase(e.target.value)} />
+                  <input style={{ width: 140 }} placeholder="Model" value={customModel} onChange={(e) => setCustomModel(e.target.value)} />
+                </>
+              )}
               <input
                 type="password"
                 placeholder={keySet ? 'Key saved — enter to replace' : provider === 'openai' ? 'Paste OpenAI API key…' : 'Paste Anthropic API key…'}
@@ -213,7 +222,7 @@ export default function App() {
                 disabled={!apiKey.trim() || busy}
                 onClick={() =>
                   run('Saving API key…', async () => {
-                    await api.setApiKey(provider, apiKey.trim());
+                    await api.setApiKey(provider, apiKey.trim(), provider === 'custom' ? { baseUrl: customBase || undefined, model: customModel || undefined } : undefined);
                     setKeySet(true);
                     setApiKey('');
                     const h = await api.health();

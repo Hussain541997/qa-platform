@@ -73,14 +73,21 @@ router.get('/settings', (_req, res) => {
 });
 
 router.post('/settings', (req, res) => {
-  const provider = req.body?.provider === 'openai' ? 'openai' : 'anthropic';
+  const provider = ['openai', 'custom'].includes(req.body?.provider) ? req.body.provider : 'anthropic';
+  const patch: Record<string, string> = { llmProvider: provider };
   const key = asTrimmedString(req.body?.apiKey, 500);
-  if (!key) { badRequest(res, 'apiKey is required'); return; }
-  saveSettings(provider === 'openai'
-    ? { llmProvider: 'openai', openaiApiKey: key }
-    : { llmProvider: 'anthropic', anthropicApiKey: key });
+  const baseUrl = asHttpUrl(req.body?.baseUrl);
+  const model = asTrimmedString(req.body?.model, 100);
+  if (provider === 'custom') {
+    if (baseUrl) patch.customBaseUrl = baseUrl;
+    if (model) patch.customModel = model;
+    if (key) patch.customApiKey = key;
+  } else if (key) {
+    patch[provider === 'openai' ? 'openaiApiKey' : 'anthropicApiKey'] = key;
+  }
+  saveSettings(patch);
   resetClient();
-  res.json({ ok: true, provider, keySet: true });
+  res.json({ ok: true, provider, keySet: providerKeySet(provider) });
 });
 
 router.get('/projects', (_req, res) => {
