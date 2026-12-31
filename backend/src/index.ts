@@ -36,7 +36,9 @@ app.use((req, res, next) => {
 app.get('/api/health', (_req, res) => {
   res.json({
     ok: true,
-    llm: llmEnabled ? config.llmProvider : 'mock (set a provider API key)',
+    llm: config.anthropicApiKey || config.openaiApiKey || config.customApiKey || config.geminiApiKey
+      ? config.llmProvider
+      : 'mock (set a provider API key)',
     uptimeSec: Math.round((Date.now() - startedAt) / 1000),
     version: '0.2.0'
   });
