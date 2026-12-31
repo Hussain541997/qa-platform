@@ -3,6 +3,35 @@ import { api, type Project, type ProjectSummary, type ToolSettings } from './api
 
 const STEPS = ['Start', 'PRD', 'Stories', 'Test Cases', 'Framework', 'Scripts', 'CI/CD', 'Execute', 'Report'];
 
+const STEP_META: Array<{ icon: string; title: string; desc: string }> = [
+  { icon: '🚀', title: 'Start a project', desc: 'Name the app, link the codebase repo for AI analysis, and set the URL tests will target.' },
+  { icon: '📄', title: 'Upload PRD', desc: 'PDF, DOCX, TXT or Markdown — paste text, upload a file, or fetch from a URL. This is the source of truth for everything generated.' },
+  { icon: '📖', title: 'User stories', desc: 'AI extracts user stories with acceptance criteria and priorities — or import tickets from Jira, Azure DevOps, Linear or GitHub.' },
+  { icon: '🧪', title: 'Test scenarios & cases', desc: 'Equivalence, boundary, negative and state-transition techniques are applied systematically per story.' },
+  { icon: '🧭', title: 'Framework recommendation', desc: 'The engine scores frameworks against your repo signals — override framework, design pattern, language and CI system.' },
+  { icon: '🛠️', title: 'Generate scripts', desc: 'Framework-aware, repo-convention-matching test code with page objects, fixtures and DOM-verified locators. Editable inline.' },
+  { icon: '⚙️', title: 'CI/CD pipeline', desc: 'Configure triggers, schedules, browser matrix, notifications and environments for your team\u2019s pipeline.' },
+  { icon: '▶️', title: 'Execute generated tests', desc: 'Real browser runs with traces, videos and screenshots on failure — plus AI self-healing for broken specs.' },
+  { icon: '📊', title: 'Report', desc: 'Traceability matrix, multi-format reports (HTML/JSON/JUnit/CSV/Markdown) and a downloadable project archive.' }
+];
+
+function StepHead({ step, children }: { step: number; children?: React.ReactNode }) {
+  const meta = STEP_META[step];
+  return (
+    <div className="step-head">
+      <span className="step-icon">{meta.icon}</span>
+      <div>
+        <div className="step-heading-row">
+          <h2>{meta.title}</h2>
+          <span className="step-tag">Step {step + 1} / {STEPS.length}</span>
+        </div>
+        <p className="step-desc">{meta.desc}</p>
+        {children}
+      </div>
+    </div>
+  );
+}
+
 interface Story {
   id: string;
   title?: string;
@@ -139,6 +168,23 @@ export default function App() {
     )
   );
   const ciStale = Boolean(project?.ciMeta?.ciSystem && project.ci?.length && project.ciMeta.ciSystem !== ciSystem);
+
+  /** Short per-step status shown under the sidebar nav item. */
+  const stepStatus = (i: number): string => {
+    switch (i) {
+      case 1: return project?.prd ? `${project.prd.charCount} chars` : '';
+      case 2: return stories.length ? `${stories.length} stories` : '';
+      case 3: return cases.length ? `${cases.length} cases` : '';
+      case 4: return project?.framework ?? (recommendations[0]?.framework ?? '');
+      case 5: return project?.scripts?.length ? `${project.scripts.length} files` : '';
+      case 6: return project?.ci?.length ? 'pipeline ready' : '';
+      case 7: {
+        const s = project?.execution?.stats;
+        return s ? `${s.expected}✓ ${s.unexpected}✗` : '';
+      }
+      default: return '';
+    }
+  };
 
   /** Deep links into the repo's actual CI system. */
   const ciLinks = useMemo(() => {
@@ -452,7 +498,11 @@ export default function App() {
               onClick={() => setStep(i)}
               disabled={!project && i > 0}
             >
-              <span className="step-num">{i < step ? '✓' : i + 1}</span> {s}
+              <span className="step-num">{i < step ? '✓' : i + 1}</span>
+              <span className="step-label">
+                {s}
+                {stepStatus(i) && <span className="step-status">{stepStatus(i)}</span>}
+              </span>
             </button>
           ))}
         </nav>
@@ -472,8 +522,7 @@ export default function App() {
 
         {step === 0 && (
           <section>
-            <h2>Start a project</h2>
-            <p className="muted">Name the application, point at its repo so the AI can analyze the codebase, and set the URL generated tests should target.</p>
+            <StepHead step={0} />
             <label className="field-label">Application name</label>
             <input
               placeholder="e.g. Checkout Service"
@@ -528,8 +577,7 @@ export default function App() {
 
         {step === 1 && project && (
           <section>
-            <h2>Upload PRD</h2>
-            <p className="muted">PDF, DOCX, TXT or Markdown — paste text, or fetch from a public URL.</p>
+            <StepHead step={1} />
             <div
               className={`upload-zone${dragOver ? ' drag-over' : ''}`}
               onDragOver={(e) => { e.preventDefault(); setDragOver(true); }}
@@ -613,8 +661,7 @@ export default function App() {
 
         {step === 2 && project && (
           <section>
-            <h2>User stories</h2>
-            <p className="muted">Extracted from the PRD with acceptance criteria and priorities — or import existing tickets from your management tool.</p>
+            <StepHead step={2} />
 
             <div className="card import-card">
               <h3 style={{ marginTop: 0 }}>Import from management tool</h3>
@@ -662,6 +709,8 @@ export default function App() {
               </p>
             </div>
             {stories.length === 0 ? (
+              <>
+              <div className="generate-hint">Upload a PRD on the previous step, or import tickets above — then generate stories with AI.</div>
               <button
                 className="primary"
                 disabled={busy}
@@ -674,6 +723,7 @@ export default function App() {
               >
                 Generate stories
               </button>
+              </>
             ) : (
               <>
                 <div className="row" style={{ marginBottom: 10 }}>
@@ -716,8 +766,7 @@ export default function App() {
 
         {step === 3 && project && (
           <section>
-            <h2>Test scenarios & cases</h2>
-            <p className="muted">Equivalence, boundary, negative and state-transition techniques applied per story.</p>
+            <StepHead step={3} />
             {scenarios.length > 0 && (
               <p className="muted" style={{ marginBottom: 14 }}>
                 {scenarios.length} scenarios —{' '}
@@ -725,6 +774,8 @@ export default function App() {
               </p>
             )}
             {cases.length === 0 ? (
+              <>
+              <div className="generate-hint">Stories feed this step — generate or import stories first, then expand each into test cases.</div>
               <button
                 className="primary"
                 disabled={busy}
@@ -737,6 +788,7 @@ export default function App() {
               >
                 Generate test cases
               </button>
+              </>
             ) : (
               <>
                 <div className="row" style={{ marginBottom: 10 }}>
@@ -798,8 +850,7 @@ export default function App() {
 
         {step === 4 && project && (
           <section>
-            <h2>Framework recommendation</h2>
-            <p className="muted">Analyze the codebase repo (GitHub or GitLab) and describe the team — the engine scores frameworks with reasons.</p>
+            <StepHead step={4} />
             <div className="form-grid">
               <label className="field-label">Repository URL</label>
               <input
@@ -922,8 +973,9 @@ export default function App() {
 
         {step === 5 && project && (
           <section>
-            <h2>Generate scripts</h2>
-            <p className="muted">Framework: <strong>{selectedFramework || project.framework}</strong> · Pattern: <strong>{designPattern.replace(/-/g, ' ')}</strong> · Language: <strong>{language}</strong>. Code follows the detected repo's conventions.</p>
+            <StepHead step={5}>
+              <p className="muted">Framework: <strong>{selectedFramework || project.framework}</strong> · Pattern: <strong>{designPattern.replace(/-/g, ' ')}</strong> · Language: <strong>{language}</strong>. Code follows the detected repo's conventions.</p>
+            </StepHead>
             {scriptsStale && (
               <div className="stale-banner">
                 ⚠ These scripts were generated with different settings
@@ -935,6 +987,8 @@ export default function App() {
               </div>
             )}
             {(project.scripts?.length ?? 0) === 0 ? (
+              <>
+              <div className="generate-hint">Pick a framework, pattern and language on the previous step — generation probes the live app first for accurate locators.</div>
               <button
                 className="primary"
                 disabled={busy}
@@ -947,6 +1001,7 @@ export default function App() {
               >
                 Generate scripts
               </button>
+              </>
             ) : (
               <>
                 <div className="row" style={{ marginBottom: 10 }}>
@@ -1080,11 +1135,12 @@ export default function App() {
 
         {step === 6 && project && (
           <section>
-            <h2>CI/CD pipeline</h2>
-            <p className="muted">
-              Configure triggers, notifications, browsers and environment — the generated pipeline file targets the repo's CI system.
-              {project.repo?.repoUrl && <> Repo: <code>{project.repo.repoUrl}</code></>}
-            </p>
+            <StepHead step={6}>
+              <p className="muted">
+                Configure triggers, notifications, browsers and environment — the generated pipeline file targets the repo's CI system.
+                {project.repo?.repoUrl && <> Repo: <code>{project.repo.repoUrl}</code></>}
+              </p>
+            </StepHead>
             {ciLinks.length > 0 && (
               <div className="row" style={{ marginBottom: 12 }}>
                 {ciLinks.map((l) => (
@@ -1211,11 +1267,12 @@ export default function App() {
 
         {step === 7 && project && (
           <section>
-            <h2>Execute generated tests</h2>
-            <p className="muted">
-              Runs generated specs locally: Playwright &amp; Cypress auto-provision in bundled runners, pytest uses a local venv (requires Python). Selenium/REST Assured/Appium run via the generated CI pipeline.
-              {project.targetUrl && <> Target: <code>{project.targetUrl}</code></>}
-            </p>
+            <StepHead step={7}>
+              <p className="muted">
+                Runs generated specs locally: Playwright &amp; Cypress auto-provision in bundled runners, pytest uses a local venv (requires Python). Selenium/REST Assured/Appium run via the generated CI pipeline.
+                {project.targetUrl && <> Target: <code>{project.targetUrl}</code></>}
+              </p>
+            </StepHead>
             {!project.execution ? (
               <button
                 className="primary"
@@ -1348,7 +1405,7 @@ export default function App() {
 
         {step === STEPS.length - 1 && project && (
           <section>
-            <h2>Report</h2>
+            <StepHead step={8} />
             <div className="card report-card">
               <div className="report-grid">
                 <div><span className="muted">Project</span><strong>{project.appName ?? project.id}</strong></div>
