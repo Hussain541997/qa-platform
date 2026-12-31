@@ -56,8 +56,12 @@ export default function App() {
   const [appType, setAppType] = useState('web');
   const [teamLanguage] = useState('typescript');
   const [selectedFramework, setSelectedFramework] = useState('');
+  const [designPattern, setDesignPattern] = useState('page-object-model');
+  const [language, setLanguage] = useState('typescript');
   const [ciSystem, setCiSystem] = useState('github-actions');
   const [openFile, setOpenFile] = useState('');
+  const [editFile, setEditFile] = useState<{ path: string; content: string } | null>(null);
+  const [editErrors, setEditErrors] = useState<string[]>([]);
   const [expandedCase, setExpandedCase] = useState('');
   const [search, setSearch] = useState('');
   const [copied, setCopied] = useState('');
@@ -99,6 +103,20 @@ export default function App() {
   const recommendations = project?.recommendation ?? [];
   const files = [...(project?.scripts ?? []), ...(project?.ci ?? [])];
 
+  /** Normalize a failure's file path to a generated-script path for matching. */
+  const normFailPath = (p?: string) =>
+    (p ?? '').replace(/\\/g, '/').replace(/^tests\/generated\/[^/]+\//, '');
+  const failingPaths = useMemo(() => {
+    const s = new Set<string>();
+    for (const f of project?.execution?.failures ?? []) {
+      const n = normFailPath(f.file);
+      if (n) s.add(n);
+    }
+    return s;
+  }, [project?.execution]);
+  const failuresFor = (path: string) =>
+    (project?.execution?.failures ?? []).filter((f) => normFailPath(f.file) === path);
+
   async function run(label: string, fn: () => Promise<unknown>, okMsg?: string) {
     setBusy(true);
     setBusyLabel(label);
@@ -125,6 +143,13 @@ export default function App() {
       setAppName(p.appName ?? '');
       setTargetUrl(p.targetUrl ?? '');
       setSelectedFramework(p.framework ?? '');
+      setDesignPattern(p.selection?.designPattern ?? 'page-object-model');
+      setLanguage(p.selection?.language ?? 'typescript');
+      const detectedCi = (p.repo as { signals?: { ciSystems?: string[] } } | undefined)?.signals?.ciSystems?.[0]?.toLowerCase() ?? '';
+      setCiSystem(
+        p.selection?.ciSystem ??
+        (detectedCi.includes('gitlab') ? 'gitlab-ci' : detectedCi.includes('jenkins') ? 'jenkins' : 'github-actions')
+      );
       const rec = p.recommendation?.[0]?.framework;
       if (!selectedFramework && rec) setSelectedFramework(rec);
       // Resume at the first incomplete step (computed from the freshly loaded project).
@@ -150,6 +175,11 @@ export default function App() {
     setPrdUrl('');
     setFile(null);
     setSelectedFramework('');
+    setDesignPattern('page-object-model');
+    setLanguage('typescript');
+    setCiSystem('github-actions');
+    setEditFile(null);
+    setEditErrors([]);
     setOpenFile('');
     setExpandedCase('');
     setSearch('');
@@ -712,6 +742,57 @@ export default function App() {
                 ))}
               </div>
             )}
+
+            <h3 style={{ marginTop: 24 }}>Generation options</h3>
+            <p className="muted">Override any recommendation — these steer how scripts, patterns and pipelines are generated.</p>
+            <div className="form-grid">
+              <label className="field-label">Design pattern</label>
+              <select value={designPattern} onChange={(e) => setDesignPattern(e.target.value)}>
+                <option value="page-object-model">Page Object Model</option>
+                <option value="screenplay">Screenplay / Journey</option>
+                <option value="linear">Linear / Imperative</option>
+              </select>
+              <label className="field-label">Language</label>
+              <select value={language} onChange={(e) => setLanguage(e.target.value)}>
+                <option value="typescript">TypeScript</option>
+                <option value="javascript">JavaScript</option>
+                <option value="java">Java</option>
+                <option value="python">Python</option>
+                <option value="csharp">C#</option>
+              </select>
+              <label className="field-label">CI/CD system</label>
+              <select value={ciSystem} onChange={(e) => setCiSystem(e.target.value)}>
+                <option value="github-actions">GitHub Actions</option>
+                <option value="gitlab-ci">GitLab CI</option>
+                <option value="jenkins">Jenkins</option>
+              </select>
+              <div className="row" style={{ alignItems: 'flex-end' }}>
+                <button
+                  className="primary"
+                  disabled={busy}
+                  onClick={() =>
+                    run('Saving selection…', async () => {
+                      const res = await api.select(project.id, {
+                        framework: selectedFramework || project.framework,
+                        designPattern,
+                        language,
+                        ciSystem
+                      });
+                      setProject({ ...project, selection: res.selection, framework: res.framework ?? project.framework });
+                      await refresh();
+                      toast('Selection saved — used by script & CI generation');
+                    })
+                  }
+                >
+                  Apply selection
+                </button>
+                {project.selection && (
+                  <span className="muted" style={{ fontSize: 12 }}>
+                    saved: {project.selection.designPattern?.replace(/-/g, ' ')} · {project.selection.language} · {project.selection.ciSystem}
+                  </span>
+                )}
+              </div>
+            </div>
           </section>
         )}
 
@@ -750,44 +831,112 @@ export default function App() {
                 </div>
                 <div className="file-browser">
                 <div className="file-list">
-                  {project.scripts!.map((f) => (
-                    <div key={f.path} className="file-row">
-                      <button className={openFile === f.path ? 'active' : ''} onClick={() => setOpenFile(f.path)}>
-                        {f.path}
-                      </button>
-                      <button
-                        className="dl-btn"
-                        title="Download file"
-                        onClick={() => {
-                          const blob = new Blob([f.content], { type: 'text/plain' });
-                          const a = document.createElement('a');
-                          a.href = URL.createObjectURL(blob);
-                          a.download = f.path.split('/').pop()!;
-                          a.click();
-                          URL.revokeObjectURL(a.href);
-                        }}
-                      >
-                        ↓
-                      </button>
-                    </div>
-                  ))}
+                  {project.scripts!.map((f) => {
+                    const fails = failuresFor(f.path);
+                    return (
+                      <div key={f.path} className={`file-row${fails.length ? ' has-failures' : ''}`}>
+                        <button className={openFile === f.path ? 'active' : ''} onClick={() => { setOpenFile(f.path); setEditFile(null); setEditErrors([]); }}>
+                          {fails.length > 0 && <span className="fail-dot" title={`${fails.length} failing test(s)`}>●</span>}
+                          {f.path}
+                        </button>
+                        <button
+                          className="dl-btn"
+                          title="Edit file"
+                          onClick={() => { setOpenFile(f.path); setEditFile({ path: f.path, content: f.content }); setEditErrors([]); }}
+                        >
+                          ✎
+                        </button>
+                        <button
+                          className="dl-btn"
+                          title="Download file"
+                          onClick={() => {
+                            const blob = new Blob([f.content], { type: 'text/plain' });
+                            const a = document.createElement('a');
+                            a.href = URL.createObjectURL(blob);
+                            a.download = f.path.split('/').pop()!;
+                            a.click();
+                            URL.revokeObjectURL(a.href);
+                          }}
+                        >
+                          ↓
+                        </button>
+                      </div>
+                    );
+                  })}
                 </div>
                 <div className="file-viewer-wrap">
-                  <div className="file-viewer-bar">
-                    <span className="muted">{(project.scripts!.find((f) => f.path === openFile) ?? project.scripts![0]).path}</span>
-                    <button
-                      className="dl-btn"
-                      onClick={() =>
-                        copyText(
-                          (project.scripts!.find((f) => f.path === openFile) ?? project.scripts![0]).content,
-                          'scripts'
-                        )
-                      }
-                    >
-                      {copied === 'scripts' ? '✓ Copied' : '⧉ Copy'}
-                    </button>
-                  </div>
-                  <pre className="file-view">{(project.scripts!.find((f) => f.path === openFile) ?? project.scripts![0]).content}</pre>
+                  {(() => {
+                    const current = project.scripts!.find((f) => f.path === openFile) ?? project.scripts![0];
+                    const fails = failuresFor(current.path);
+                    const editing = editFile?.path === current.path;
+                    return (
+                      <>
+                        <div className="file-viewer-bar">
+                          <span className="muted">
+                            {current.path}
+                            {fails.length > 0 && <span className="fail-badge">{fails.length} failing test(s)</span>}
+                          </span>
+                          {!editing && (
+                            <span className="row" style={{ gap: 6 }}>
+                              <button className="dl-btn" onClick={() => { setEditFile({ path: current.path, content: current.content }); setEditErrors([]); }}>✎ Edit</button>
+                              <button className="dl-btn" onClick={() => copyText(current.content, 'scripts')}>
+                                {copied === 'scripts' ? '✓ Copied' : '⧉ Copy'}
+                              </button>
+                            </span>
+                          )}
+                        </div>
+                        {fails.length > 0 && !editing && (
+                          <div className="fail-panel">
+                            {fails.map((f, i) => (
+                              <div key={i} className="fail-item">
+                                <strong>{f.title}</strong>
+                                {f.error && <pre className="fail-error">{f.error.slice(0, 800)}</pre>}
+                              </div>
+                            ))}
+                          </div>
+                        )}
+                        {editing ? (
+                          <>
+                            <textarea
+                              className="file-editor"
+                              value={editFile!.content}
+                              onChange={(e) => setEditFile({ ...editFile!, content: e.target.value })}
+                              spellCheck={false}
+                            />
+                            {editErrors.length > 0 && (
+                              <div className="fail-panel">
+                                {editErrors.map((e, i) => <div key={i} className="fail-error">{e}</div>)}
+                              </div>
+                            )}
+                            <div className="row" style={{ marginTop: 8 }}>
+                              <button
+                                className="primary"
+                                disabled={busy}
+                                onClick={() =>
+                                  run('Saving file…', async () => {
+                                    const res = await api.updateScript(project.id, editFile!.path, editFile!.content);
+                                    setEditErrors(res.errors ?? []);
+                                    await refresh();
+                                    if (res.syntaxOk) {
+                                      setEditFile(null);
+                                      toast(`Saved ${res.path}`);
+                                    } else {
+                                      toast('Saved with syntax errors — fix highlighted issues', 'error');
+                                    }
+                                  })
+                                }
+                              >
+                                Save
+                              </button>
+                              <button className="ghost" onClick={() => { setEditFile(null); setEditErrors([]); }}>Cancel</button>
+                            </div>
+                          </>
+                        ) : (
+                          <pre className="file-view">{current.content}</pre>
+                        )}
+                      </>
+                    );
+                  })()}
                 </div>
                 </div>
               </>
@@ -989,6 +1138,17 @@ export default function App() {
                   <div><span className="muted">PR</span><strong><a href={project.pullRequest.url} target="_blank" rel="noreferrer">#{project.pullRequest.number}</a></strong></div>
                 )}
               </div>
+            </div>
+            <div className="row" style={{ marginBottom: 12, alignItems: 'center', gap: 10 }}>
+              <span className="muted" style={{ fontSize: 13 }}>Reports:</span>
+              {(['html', 'json', 'junit', 'csv', 'md'] as const).map((f) => (
+                <a key={f} className="badge" href={api.reportUrl(project.id, f)} target="_blank" rel="noreferrer" style={{ textDecoration: 'none' }}>
+                  {f === 'md' ? 'markdown' : f === 'junit' ? 'junit xml' : f}
+                </a>
+              ))}
+              <a href={api.downloadUrl(project.id)}>
+                <button className="ghost" type="button">⬇ Download project (.zip)</button>
+              </a>
             </div>
             <div className="action-row">
               <a href={api.reportUrl(project.id)} target="_blank" rel="noreferrer">

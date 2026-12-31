@@ -57,6 +57,12 @@ export interface Project {
   pullRequest?: { url: string; number: number; branch: string };
   recommendation?: Array<{ framework: string; score: number; reasons: string[] }>;
   framework?: string;
+  selection?: {
+    framework?: string;
+    designPattern?: 'page-object-model' | 'screenplay' | 'linear';
+    language?: 'typescript' | 'javascript' | 'java' | 'python' | 'csharp';
+    ciSystem?: string;
+  };
   scripts?: Array<{ path: string; content: string }>;
   ci?: Array<{ path: string; content: string }>;
 }
@@ -107,7 +113,6 @@ export const api = {
     req<{ ok: boolean; charCount: number }>(`/projects/${id}/prd`, json('POST', { url })),
   createPR: (id: string, repoUrl?: string) =>
     req<{ url: string; number: number; branch: string }>(`/projects/${id}/pr`, json('POST', { repoUrl })),
-  reportUrl: (id: string) => `/api/projects/${id}/report`,
   stories: (id: string) => req<{ stories: unknown }>(`/projects/${id}/stories`, { method: 'POST' }),
   testCases: (id: string) => req<{ testCases: unknown }>(`/projects/${id}/test-cases`, { method: 'POST' }),
   analyzeRepo: (id: string, repoUrl: string, appType?: string, teamLanguage?: string) =>
@@ -122,6 +127,16 @@ export const api = {
       `/projects/${id}/scripts`,
       json('POST', { framework })
     ),
+  updateScript: (id: string, path: string, content: string) =>
+    req<{ ok: boolean; path: string; syntaxOk: boolean; errors: string[] }>(
+      `/projects/${id}/scripts`,
+      { method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ path, content }) }
+    ),
+  select: (id: string, body: { framework?: string; designPattern?: string; language?: string; ciSystem?: string }) =>
+    req<{ selection: Project['selection']; framework?: string }>(`/projects/${id}/select`, json('POST', body)),
+  reportUrl: (id: string, format?: string) =>
+    `/api/projects/${id}/report${format ? `?format=${format}` : ''}`,
+  downloadUrl: (id: string) => `/api/projects/${id}/download`,
   ci: (id: string, ciSystem?: string, framework?: string) =>
     req<{ files: Array<{ path: string; content: string }> }>(
       `/projects/${id}/ci`,

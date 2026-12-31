@@ -45,7 +45,7 @@ function getTs(): typeof import('typescript') | null {
 }
 
 /** Syntactic check only — catches unbalanced braces, bad escapes, stray tokens. */
-function checkSyntax(file: GeneratedFile): SyntaxCheck {
+export function checkSyntax(file: GeneratedFile): SyntaxCheck {
   const ts = getTs();
   if (!ts) return { ok: true, errors: [] };
   const result = ts.transpileModule(file.content, {
@@ -181,8 +181,39 @@ const FRAMEWORK_GUIDANCE: Record<string, string> = {
 - Explicit waits, accessibility id locators preferred`
 };
 
+const PATTERN_GUIDANCE: Record<string, string> = {
+  'page-object-model': `DESIGN PATTERN — Page Object Model:
+- Every page/screen gets a page object class with locators as fields and actions as methods
+- Specs contain ONLY test flow + assertions; all interaction goes through page objects
+- Page objects extend a shared BasePage with common helpers (goto, waitForLoad)` ,
+  'screenplay': `DESIGN PATTERN — Screenplay/Journey style:
+- Model the app as "actors" (user roles) performing "tasks" (business goals) using "questions" (assertions)
+- Specs read like acceptance criteria: actor.attemptsTo(task).then(questions)
+- Keep page-level mechanics inside tasks/questions, not in specs`,
+  'linear': `DESIGN PATTERN — Linear/Imperative:
+- Specs are self-contained: navigate, interact, assert in one readable flow per test
+- Extract only truly shared helpers (login, data builders) — no page-object layer required`
+};
+
+const LANGUAGE_GUIDANCE: Record<string, string> = {
+  typescript: 'Write all test code in TypeScript with strict typing.',
+  javascript: 'Write all test code in JavaScript (ES modules).',
+  java: 'Write all test code in Java.',
+  python: 'Write all test code in Python.',
+  csharp: 'Write all test code in C#.'
+};
+
 export async function generateScripts(project: Project, framework: string, repo?: RepoAnalysis): Promise<GeneratedFile[]> {
   const guidance = FRAMEWORK_GUIDANCE[framework] ?? FRAMEWORK_GUIDANCE['Playwright'];
+  const selection = project.selection ?? {};
+  const patternKey = selection.designPattern ?? 'page-object-model';
+  const languageKey = selection.language ?? 'typescript';
+  const optionsBlock = [
+    `DESIGN PATTERN: ${patternKey.replace(/-/g, ' ')}`,
+    PATTERN_GUIDANCE[patternKey] ?? PATTERN_GUIDANCE['page-object-model'],
+    `LANGUAGE: ${languageKey}`,
+    LANGUAGE_GUIDANCE[languageKey] ?? ''
+  ].filter(Boolean).join('\n');
   const repoCtx = repo && !repo.error
     ? `Repository signals: detected frameworks [${repo.detectedFrameworks.join(', ')}], CI: [${repo.signals.ciSystems.join(', ')}], key files: [${repo.signals.keyFiles.join(', ')}]. Match the repo's existing conventions.` +
       (repo.snippets?.length
@@ -213,6 +244,7 @@ export async function generateScripts(project: Project, framework: string, repo?
 
 FRAMEWORK: ${framework}
 ${guidance}
+${optionsBlock}
 ${repoCtx}
 ${domBlock}
 TEST CASES (all cases the suite must cover):
@@ -253,6 +285,7 @@ Keep code complete and runnable — no placeholders like TODO. Every export a sp
 
 FRAMEWORK: ${framework}
 ${guidance}
+${optionsBlock}
 ${repoCtx}
 ${domBlock}${supportManifest}
 TEST CASES (JSON subset — generate specs covering ONLY these cases):

@@ -37,6 +37,13 @@ export interface Project {
   scenarios?: unknown;
   testCases?: unknown;
   framework?: string;
+  /** User/recommendation-selected generation options. */
+  selection?: {
+    framework?: string;
+    designPattern?: 'page-object-model' | 'screenplay' | 'linear';
+    language?: 'typescript' | 'javascript' | 'java' | 'python' | 'csharp';
+    ciSystem?: string;
+  };
   recommendation?: unknown;
   scripts?: GeneratedFile[];
   ci?: GeneratedFile[];

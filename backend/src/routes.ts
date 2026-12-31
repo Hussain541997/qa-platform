@@ -17,9 +17,11 @@ import { analyzeGitlabRepo } from './lib/gitlab.js';
 import { createPullRequest } from './lib/pr.js';
 import { renderReport } from './lib/report.js';
 import { recommendFrameworks, type RecommendationInput } from './lib/recommend.js';
-import { generateStories, generateTestCases, generateScripts, generateCi } from './lib/generate.js';
+import { generateStories, generateTestCases, generateScripts, generateCi, checkSyntax } from './lib/generate.js';
 import { executeProject } from './lib/execute.js';
 import { healFailures } from './lib/selfheal.js';
+import { reportJson, reportJunit, reportCsv, reportMarkdown } from './lib/reports.js';
+import { buildZip } from './lib/zip.js';
 import { activeProvider, providerKeySet, saveSettings } from './lib/settings.js';
 import { resetClient } from './lib/llm.js';
 import { config } from './config.js';
@@ -259,6 +261,47 @@ router.post(
 );
 
 router.post(
+  '/projects/:id/select',
+  asyncHandler(async (req, res) => {
+    const project = projectOr404(req, res);
+    if (!project) return;
+    project.selection = {
+      ...project.selection,
+      framework: asTrimmedString(req.body?.framework, 50) ?? project.selection?.framework,
+      designPattern: asOneOf(req.body?.designPattern, ['page-object-model', 'screenplay', 'linear'] as const) ?? project.selection?.designPattern,
+      language: asOneOf(req.body?.language, ['typescript', 'javascript', 'java', 'python', 'csharp'] as const) ?? project.selection?.language,
+      ciSystem: asTrimmedString(req.body?.ciSystem, 50) ?? project.selection?.ciSystem
+    };
+    if (project.selection.framework) project.framework = project.selection.framework;
+    save(project);
+    res.json({ selection: project.selection, framework: project.framework });
+  })
+);
+
+router.put(
+  '/projects/:id/scripts',
+  asyncHandler(async (req, res) => {
+    const project = projectOr404(req, res);
+    if (!project) return;
+    const filePath = asTrimmedString(req.body?.path, 500);
+    const content = req.body?.content;
+    if (!filePath || typeof content !== 'string') {
+      badRequest(res, 'Provide { path, content }');
+      return;
+    }
+    const file = (project.scripts ?? []).find((f) => f.path === filePath);
+    if (!file) {
+      notFound(res, `No generated file at ${filePath}`);
+      return;
+    }
+    file.content = content;
+    const check = checkSyntax(file);
+    save(project);
+    res.json({ ok: true, path: filePath, syntaxOk: check.ok, errors: check.errors });
+  })
+);
+
+router.post(
   '/projects/:id/scripts',
   asyncHandler(async (req, res) => {
     const project = projectOr404(req, res);
@@ -282,11 +325,22 @@ router.post(
 router.post('/projects/:id/ci', (req, res) => {
   const project = projectOr404(req, res);
   if (!project) return;
-  const ciSystem = asTrimmedString(req.body?.ciSystem, 50) ?? 'github-actions';
+  // Default to the user's selection, then the repo's detected CI system.
+  const detected = ((project.repo as RepoAnalysis | undefined)?.signals?.ciSystems ?? [])[0];
+  const ciMap: Record<string, string> = {
+    'github actions': 'github-actions', 'github-actions': 'github-actions',
+    'gitlab ci': 'gitlab-ci', 'gitlab-ci': 'gitlab-ci',
+    jenkins: 'jenkins'
+  };
+  const ciSystem =
+    asTrimmedString(req.body?.ciSystem, 50) ??
+    project.selection?.ciSystem ??
+    (detected ? ciMap[detected.toLowerCase()] ?? 'github-actions' : 'github-actions');
   const framework = asTrimmedString(req.body?.framework, 50) ?? project.framework ?? 'Playwright';
   project.ci = generateCi(project, ciSystem, framework);
+  if (!project.selection?.ciSystem) project.selection = { ...project.selection, ciSystem };
   save(project);
-  res.json({ files: project.ci });
+  res.json({ files: project.ci, ciSystem });
 });
 
 router.post(
@@ -352,7 +406,43 @@ router.post(
 router.get('/projects/:id/report', (req, res) => {
   const project = projectOr404(req, res);
   if (!project) return;
-  res.type('html').send(renderReport(project));
+  const format = asTrimmedString(req.query.format, 20) ?? 'html';
+  switch (format) {
+    case 'json':
+      return res.type('application/json').send(reportJson(project));
+    case 'junit':
+      return res.type('application/xml').send(reportJunit(project));
+    case 'csv':
+      return res.type('text/csv').send(reportCsv(project));
+    case 'md':
+    case 'markdown':
+      return res.type('text/markdown').send(reportMarkdown(project));
+    default:
+      return res.type('html').send(renderReport(project));
+  }
+});
+
+router.get('/projects/:id/download', (req, res) => {
+  const project = projectOr404(req, res);
+  if (!project) return;
+  const entries = [
+    ...(project.scripts ?? []),
+    ...(project.ci ?? [])
+  ].map((f) => ({ name: f.path, content: f.content }));
+  entries.push(
+    { name: 'reports/summary.json', content: reportJson(project) },
+    { name: 'reports/junit.xml', content: reportJunit(project) },
+    { name: 'reports/test-cases.csv', content: reportCsv(project) },
+    { name: 'reports/report.md', content: reportMarkdown(project) },
+    { name: 'test-cases.json', content: JSON.stringify(project.testCases ?? {}, null, 2) },
+    { name: 'user-stories.json', content: JSON.stringify(project.stories ?? [], null, 2) }
+  );
+  const safe = entries.filter((f) => f.name && !f.name.includes('..'));
+  const zip = buildZip(safe);
+  const name = `${(project.appName ?? project.id).replace(/[^\w-]+/g, '-').toLowerCase()}-tests.zip`;
+  res.setHeader('Content-Type', 'application/zip');
+  res.setHeader('Content-Disposition', `attachment; filename="${name}"`);
+  res.send(zip);
 });
 
 router.post(
