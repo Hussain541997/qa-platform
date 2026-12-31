@@ -24,9 +24,19 @@ async function callGemini(prompt: string): Promise<string> {
     signal: AbortSignal.timeout(120_000)
   });
   if (!res.ok) throw Object.assign(new Error(`Gemini ${res.status}`), { status: res.status });
-  const data = (await res.json()) as { output_text?: string; text?: string; output?: unknown };
-  const text = data.output_text ?? data.text ??
-    (typeof data.output === 'string' ? data.output : JSON.stringify(data.output ?? ''));
+  const data = (await res.json()) as {
+    output_text?: string;
+    steps?: Array<{ type?: string; content?: Array<{ type?: string; text?: string }> }>;
+  };
+  // Interactions API returns model output inside steps[].
+  const text =
+    data.output_text ??
+    (data.steps ?? [])
+      .filter((s) => s.type === 'model_output')
+      .flatMap((s) => s.content ?? [])
+      .filter((c) => c.type === 'text' && c.text)
+      .map((c) => c.text)
+      .join('\n');
   if (!text) throw new Error('Gemini returned empty response');
   return text;
 }

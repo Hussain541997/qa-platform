@@ -46,4 +46,6 @@ export const config = {
   execTimeoutMs: Number(process.env.EXEC_TIMEOUT_MS ?? 10 * 60_000)
 };
 
-export const llmEnabled = Boolean(config.anthropicApiKey);
+export const llmEnabled = Boolean(
+  config.anthropicApiKey || config.openaiApiKey || config.customApiKey || config.geminiApiKey
+);
