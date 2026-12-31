@@ -51,6 +51,7 @@ export interface Project {
   appName?: string;
   targetUrl?: string;
   execution?: ExecutionResult;
+  executionOptions?: { trace?: boolean; video?: boolean; screenshot?: boolean };
   prd?: { fileName: string; text: string; charCount: number };
   stories?: unknown;
   testCases?: unknown;
@@ -106,7 +107,7 @@ export const api = {
   execute: (id: string) => req<ExecutionResult>(`/projects/${id}/execute`, { method: 'POST' }),
   selfHeal: (id: string) =>
     req<{ updated: string[]; mocked: boolean }>(`/projects/${id}/self-heal`, { method: 'POST' }),
-  updateProject: (id: string, body: { appName?: string; targetUrl?: string }) =>
+  updateProject: (id: string, body: { appName?: string; targetUrl?: string; executionOptions?: { trace?: boolean; video?: boolean; screenshot?: boolean } }) =>
     req<Project>(`/projects/${id}`, json('PATCH', body)),
   exportFiles: (id: string) =>
     req<{ projectId: string; appName?: string; files: Array<{ path: string; content: string }> }>(

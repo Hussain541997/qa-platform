@@ -467,6 +467,15 @@ router.patch(
       }
       project.targetUrl = targetUrl;
     }
+    const eo = req.body?.executionOptions;
+    if (eo && typeof eo === 'object') {
+      const bool = (v: unknown) => (typeof v === 'boolean' ? v : undefined);
+      project.executionOptions = {
+        trace: bool(eo.trace) ?? project.executionOptions?.trace,
+        video: bool(eo.video) ?? project.executionOptions?.video,
+        screenshot: bool(eo.screenshot) ?? project.executionOptions?.screenshot
+      };
+    }
     save(project);
     res.json(project);
   })

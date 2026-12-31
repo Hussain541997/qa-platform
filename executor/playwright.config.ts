@@ -16,9 +16,10 @@ export default defineConfig({
   outputDir: 'test-results/artifacts',
   use: {
     baseURL: process.env.BASE_URL ?? 'http://localhost:3000',
-    trace: 'retain-on-failure',
-    video: 'retain-on-failure',
-    screenshot: 'only-on-failure',
+    // Per-project artifact toggles injected by the backend via QA_* env vars.
+    trace: (process.env.QA_TRACE as 'off' | 'on' | 'retain-on-failure' | undefined) ?? 'retain-on-failure',
+    video: (process.env.QA_VIDEO as 'off' | 'on' | 'retain-on-failure' | undefined) ?? 'retain-on-failure',
+    screenshot: (process.env.QA_SCREENSHOT as 'off' | 'on' | 'only-on-failure' | undefined) ?? 'only-on-failure',
     actionTimeout: 10_000,
     navigationTimeout: 30_000
   },

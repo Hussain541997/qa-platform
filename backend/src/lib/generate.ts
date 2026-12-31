@@ -59,7 +59,7 @@ export function checkSyntax(file: GeneratedFile): SyntaxCheck {
   return { ok: errors.length === 0, errors };
 }
 
-const prdExcerpt = (p: Project) => requirePrd(p).slice(0, 12_000);
+const prdExcerpt = (p: Project) => requirePrd(p).slice(0, 24_000);
 
 /** Short codebase context injected into generation prompts when a repo was analyzed. */
 function repoContext(project: Project): string {
@@ -76,24 +76,56 @@ function repoContext(project: Project): string {
 
 /* ---------------------------------- stories ---------------------------------- */
 
+interface StoryShape { id?: string; title?: string; story?: string }
+
+function renumberStories(stories: StoryShape[]): StoryShape[] {
+  return stories.map((s, i) => ({ ...s, id: `US-${String(i + 1).padStart(3, '0')}` }));
+}
+
 export async function generateStories(project: Project): Promise<unknown> {
-  const prompt = `You are a senior QA analyst. From the PRD below, extract user stories.
+  const prd = prdExcerpt(project);
+
+  /* Pass 1 — exhaustive feature/requirement inventory. Everything downstream
+     is checked against this list so nothing in the PRD gets missed. */
+  const inventoryPrompt = `You are a senior QA analyst. Read the PRD below and produce a COMPLETE inventory of every testable feature, user capability, workflow and requirement.
+
+Rules:
+- Be exhaustive: every PRD section, screen, flow, field, rule and constraint maps to at least one inventory item. Include implicit concerns the PRD implies but does not spell out — input validation, error handling, empty states, loading states, permissions/roles, boundary values, responsive/mobile behavior, accessibility, session/state persistence, and non-functional requirements (performance, security, usability).
+- Do not summarize — granularity matters. "Login" is not enough; "Login rejects wrong password with error message" is.
+- Return ONLY JSON: { "features": [{ "id": "F-001", "title": "...", "detail": "..." }] }
+${repoContext(project)}
+PRD:
+"""
+${prd}
+"""`;
+
+  const inventoryRaw = await askJson(project, inventoryPrompt, () =>
+    JSON.stringify({ features: [{ id: 'F-001', title: 'Core happy path', detail: 'Primary feature works end to end' }] })
+  ) as { features?: Array<{ id?: string; title?: string; detail?: string }>; parseError?: boolean };
+  const features = inventoryRaw?.features ?? [];
+  const inventoryJson = JSON.stringify(features);
+
+  /* Pass 2 — stories covering every inventory item, granularly. */
+  const storiesPrompt = `You are a senior QA analyst. Below is a PRD and a COMPLETE feature inventory extracted from it. Write user stories that cover EVERY inventory item — no gaps.
 
 Rules:
 - Format each story as: "As a <role>, I want <capability>, so that <benefit>".
 - Include an "acceptanceCriteria" array of 3-6 testable Given/When/Then-style criteria per story.
 - Include "priority" (P0/P1/P2) and a short "rationale".
-- Aim for comprehensive, granular coverage: typically 8-20 stories for a mid-size PRD. Split broad features into small independently-testable stories — one user capability per story. Do not collapse the whole app into a handful of stories.
-- Cover functional, validation/error, boundary, empty-state, permission and non-functional concerns where the PRD implies them.
+- Aim for comprehensive, granular coverage: typically 10-25 stories for a mid-size PRD. Split broad features into small independently-testable stories — one user capability per story. Cross-check each inventory item (F-xxx) against your stories before finishing; every item needs at least one story.
+- Cover functional, validation/error, boundary, empty-state, permission and non-functional concerns.
 - Return ONLY a JSON array: [{ "id": "US-001", "title": "...", "story": "...", "acceptanceCriteria": [...], "priority": "P0", "rationale": "..." }]
 ${repoContext(project)}
+FEATURE INVENTORY (must all be covered):
+${inventoryJson}
+
 PRD:
 """
-${prdExcerpt(project)}
+${prd}
 """`;
 
-  const mock = () => JSON.stringify([
-    {
+  const storiesRaw = await askJson(project, storiesPrompt, () =>
+    JSON.stringify([{
       id: 'US-001',
       title: 'Core happy path',
       story: `As a user, I want to ${project.appName ?? 'use the application'} so that I can accomplish the primary goal described in the PRD.`,
@@ -103,11 +135,57 @@ ${prdExcerpt(project)}
         'Success feedback is displayed to the user'
       ],
       priority: 'P0',
-      rationale: 'Mock output — set ANTHROPIC_API_KEY for real generation.'
-    }
-  ]);
+      rationale: 'Mock output — set an LLM API key for real generation.'
+    }])
+  ) as StoryShape[] | { raw?: string; parseError?: boolean };
 
-  project.stories = await askJson(project, prompt, mock);
+  let stories: StoryShape[] = Array.isArray(storiesRaw)
+    ? storiesRaw
+    : ((storiesRaw as { raw?: string })?.raw ? [] : []);
+
+  /* Pass 3 — gap analysis: ask the model what the inventory has that the
+     stories still miss, then generate stories only for those gaps. */
+  if (features.length && stories.length) {
+    const gapPrompt = `You are a senior QA analyst auditing test coverage. Given the feature inventory and the user stories already written, list testable capabilities that NO story covers.
+
+Rules:
+- Check every inventory item against the story titles/descriptions.
+- Include implicit gaps (validation, errors, empty states, permissions, boundaries, NFRs).
+- Return ONLY JSON: { "missing": [{ "title": "...", "detail": "..." }] } — an empty array if coverage is complete.
+FEATURE INVENTORY:
+${inventoryJson}
+
+EXISTING STORIES:
+${JSON.stringify(stories.map((s) => ({ id: s.id, title: s.title, story: s.story }))).slice(0, 30_000)}`;
+
+    const gaps = await askJson(project, gapPrompt, () => JSON.stringify({ missing: [] })) as
+      { missing?: Array<{ title?: string; detail?: string }> } | undefined;
+    const missing = gaps?.missing ?? [];
+
+    if (missing.length) {
+      const gapStoriesPrompt = `You are a senior QA analyst. Write user stories for the MISSING capabilities below — capabilities present in the PRD feature inventory that existing stories do not cover.
+
+Rules:
+- Format each story as: "As a <role>, I want <capability>, so that <benefit>".
+- Include an "acceptanceCriteria" array of 3-6 testable criteria, "priority" (P0/P1/P2) and "rationale".
+- One small independently-testable story per missing capability.
+- Return ONLY a JSON array: [{ "title": "...", "story": "...", "acceptanceCriteria": [...], "priority": "P0", "rationale": "..." }]
+${repoContext(project)}
+MISSING CAPABILITIES:
+${JSON.stringify(missing)}
+
+PRD:
+"""
+${prd.slice(0, 12_000)}
+"""`;
+      const gapRaw = await askJson(project, gapStoriesPrompt, () => '[]') as StoryShape[] | undefined;
+      if (Array.isArray(gapRaw) && gapRaw.length) {
+        stories = [...stories, ...gapRaw];
+      }
+    }
+  }
+
+  project.stories = renumberStories(stories);
   return project.stories;
 }
 

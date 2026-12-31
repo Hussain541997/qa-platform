@@ -8,6 +8,14 @@ import type { ExecutionResult, Project } from './store.js';
 
 const execFileAsync = promisify(execFile);
 
+/** Map project artifact toggles to runner env vars (Playwright QA_* / Cypress QA_*). */
+function applyArtifactEnv(env: NodeJS.ProcessEnv, project: Project): void {
+  const eo = project.executionOptions;
+  env.QA_TRACE = eo?.trace === false ? 'off' : 'retain-on-failure';
+  env.QA_VIDEO = eo?.video === false ? 'off' : 'retain-on-failure';
+  env.QA_SCREENSHOT = eo?.screenshot === false ? 'off' : 'only-on-failure';
+}
+
 interface PwJsonReport {
   stats?: { expected?: number; unexpected?: number; flaky?: number; skipped?: number; duration?: number };
   suites?: PwSuite[];
@@ -166,6 +174,7 @@ export async function executeProject(project: Project): Promise<ExecutionResult>
   const relStage = path.relative(config.execRepoPath, stageDir).replace(/\\/g, '/');
   const env = { ...process.env };
   if (project.targetUrl) env.BASE_URL = project.targetUrl;
+  applyArtifactEnv(env, project);
 
   // Clear previous artifacts so stale traces/videos don't leak into this run.
   await fs.rm(path.join(config.execRepoPath, 'test-results'), { recursive: true, force: true }).catch(() => {});
@@ -363,6 +372,7 @@ async function executeCypress(project: Project): Promise<ExecutionResult> {
 
   const env = { ...process.env };
   if (project.targetUrl) env.BASE_URL = project.targetUrl;
+  applyArtifactEnv(env, project);
   try {
     const { stdout } = await execFileAsync(
       process.execPath,

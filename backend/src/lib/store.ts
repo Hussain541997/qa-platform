@@ -55,6 +55,8 @@ export interface Project {
   ci?: GeneratedFile[];
   ciMeta?: { ciSystem?: string; at?: string };
   execution?: ExecutionResult;
+  /** Per-project artifact capture toggles (default: all on for failures). */
+  executionOptions?: { trace?: boolean; video?: boolean; screenshot?: boolean };
 }
 
 const DATA_DIR = path.resolve(process.cwd(), 'data');

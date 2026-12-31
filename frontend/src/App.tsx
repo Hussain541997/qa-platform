@@ -1348,6 +1348,39 @@ export default function App() {
                 {project.targetUrl && <> Target: <code>{project.targetUrl}</code></>}
               </p>
             </StepHead>
+            <div className="card" style={{ padding: '12px 18px', marginBottom: 14 }}>
+              <div className="row" style={{ justifyContent: 'space-between', flexWrap: 'wrap', gap: 8 }}>
+                <span className="muted" style={{ fontSize: 12.5 }}>Artifacts captured on failure:</span>
+                <div className="row" style={{ gap: 16 }}>
+                  {([
+                    ['trace', '🔍 Trace (Playwright viewer)'],
+                    ['video', '🎬 Video'],
+                    ['screenshot', '🖼️ Screenshot']
+                  ] as const).map(([key, label]) => {
+                    const eo = project.executionOptions ?? {};
+                    const on = eo[key] !== false;
+                    return (
+                      <label key={key} className="check" style={{ fontSize: 12.5 }}>
+                        <input
+                          type="checkbox"
+                          checked={on}
+                          disabled={busy}
+                          onChange={async (e) => {
+                            const next = { ...eo, [key]: e.target.checked };
+                            await api.updateProject(project.id, { executionOptions: next }).catch(() => {});
+                            await refresh();
+                          }}
+                        />
+                        {label}
+                      </label>
+                    );
+                  })}
+                </div>
+              </div>
+              <p className="muted" style={{ fontSize: 11.5, margin: '6px 0 0' }}>
+                Applies to the next run — disabling reduces disk usage and report size. Traces/videos are Playwright &amp; Cypress only.
+              </p>
+            </div>
             {!project.execution ? (
               <button
                 className="primary"
