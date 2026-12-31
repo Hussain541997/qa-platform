@@ -83,7 +83,8 @@ Rules:
 - Format each story as: "As a <role>, I want <capability>, so that <benefit>".
 - Include an "acceptanceCriteria" array of 3-6 testable Given/When/Then-style criteria per story.
 - Include "priority" (P0/P1/P2) and a short "rationale".
-- Cover functional, validation/error, boundary and non-functional concerns where the PRD implies them.
+- Aim for comprehensive, granular coverage: typically 8-20 stories for a mid-size PRD. Split broad features into small independently-testable stories — one user capability per story. Do not collapse the whole app into a handful of stories.
+- Cover functional, validation/error, boundary, empty-state, permission and non-functional concerns where the PRD implies them.
 - Return ONLY a JSON array: [{ "id": "US-001", "title": "...", "story": "...", "acceptanceCriteria": [...], "priority": "P0", "rationale": "..." }]
 ${repoContext(project)}
 PRD:
@@ -113,8 +114,8 @@ ${prdExcerpt(project)}
 /* ------------------------------- scenarios/cases ------------------------------ */
 
 export async function generateTestCases(project: Project): Promise<unknown> {
-  const stories = JSON.stringify(project.stories ?? []).slice(0, 20_000);
-  const prompt = `You are a QA test designer. Given these user stories, produce test scenarios and detailed test cases.
+  const storiesArr = Array.isArray(project.stories) ? (project.stories as Array<{ id?: string }>) : [];
+  const promptFor = (storiesJson: string) => `You are a QA test designer. Given these user stories, produce test scenarios and detailed test cases.
 
 Apply these techniques systematically per story:
 - Happy path
@@ -127,10 +128,10 @@ Return ONLY JSON:
   "scenarios": [{ "id": "SC-001", "storyId": "US-001", "title": "...", "description": "...", "technique": "happy-path|negative|boundary|state-transition" }],
   "testCases": [{ "id": "TC-001", "scenarioId": "SC-001", "storyId": "US-001", "title": "...", "preconditions": [...], "steps": ["1. ...", "2. ..."], "expectedResults": [...], "priority": "P0|P1|P2", "type": "functional|negative|boundary|regression" }]
 }
-Aim for 3-8 test cases per story. Make steps concrete and automatable.
+CRITICAL: produce 3-8 test cases PER story — for the stories given, expect dozens of cases total, not one per story. Make steps concrete and automatable.
 ${repoContext(project)}
 USER STORIES:
-${stories}`;
+${storiesJson}`;
 
   const mock = () => JSON.stringify({
     scenarios: [{ id: 'SC-001', storyId: 'US-001', title: 'Primary flow works', description: 'User completes the main task successfully', technique: 'happy-path' }],
@@ -144,7 +145,48 @@ ${stories}`;
     }]
   });
 
-  project.testCases = await askJson(project, prompt, mock);
+  // Large story sets are chunked (6 stories/call, parallel) so each LLM
+  // response stays small enough to avoid truncation — then merged with
+  // globally renumbered scenario/case IDs.
+  if (storiesArr.length > 8) {
+    const chunks: typeof storiesArr[] = [];
+    for (let i = 0; i < storiesArr.length; i += 6) chunks.push(storiesArr.slice(i, i + 6));
+    const results = await Promise.all(
+      chunks.map((c) => askJson(project, promptFor(JSON.stringify(c)), mock))
+    );
+    const scenarios: Array<Record<string, unknown>> = [];
+    const cases: Array<Record<string, unknown>> = [];
+    let scN = 1;
+    let tcN = 1;
+    for (const r of results) {
+      const obj = r as { scenarios?: Array<Record<string, unknown>>; testCases?: Array<Record<string, unknown>>; parseError?: boolean };
+      if (obj?.parseError || (!obj?.scenarios && !obj?.testCases)) continue;
+      const scMap = new Map<string, string>();
+      for (const s of obj.scenarios ?? []) {
+        const nid = `SC-${String(scN++).padStart(3, '0')}`;
+        if (s.id) scMap.set(String(s.id), nid);
+        scenarios.push({ ...s, id: nid });
+      }
+      for (const c of obj.testCases ?? []) {
+        cases.push({
+          ...c,
+          id: `TC-${String(tcN++).padStart(3, '0')}`,
+          scenarioId: c.scenarioId ? (scMap.get(String(c.scenarioId)) ?? c.scenarioId) : c.scenarioId
+        });
+      }
+    }
+    if (cases.length) {
+      project.testCases = { scenarios, testCases: cases };
+      return project.testCases;
+    }
+    // All chunks failed — fall through to a single-shot attempt.
+  }
+
+  project.testCases = await askJson(
+    project,
+    promptFor(JSON.stringify(project.stories ?? []).slice(0, 20_000)),
+    mock
+  );
   return project.testCases;
 }
 
