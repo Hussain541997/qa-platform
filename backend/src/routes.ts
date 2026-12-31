@@ -9,7 +9,9 @@ import {
   deleteProject,
   getProject,
   listProjects,
-  save
+  save,
+  storiesKey,
+  casesKey
 } from './lib/store.js';
 import type { Project } from './lib/store.js';
 import { extractPrdText, fetchPrdFromUrl } from './lib/prd.js';
@@ -270,6 +272,7 @@ router.post(
     if (!project) return;
     try {
       project.testCases = await generateTestCases(project);
+      project.casesMeta = { storiesKey: storiesKey(project.stories), at: new Date().toISOString() };
       save(project);
       res.json({ testCases: project.testCases });
     } catch (error) {
@@ -389,6 +392,7 @@ router.post(
         framework,
         designPattern: project.selection?.designPattern,
         language: project.selection?.language,
+        casesKey: casesKey(project.testCases),
         at: new Date().toISOString()
       };
       save(project);

@@ -4,6 +4,7 @@ import { complete } from './llm.js';
 import { parseJsonLenient } from './jsonfix.js';
 import type { Project, GeneratedFile } from './store.js';
 import { captureDomSnapshots, extractSpecPaths } from './domprobe.js';
+import { repairSyntaxErrors } from './generate.js';
 
 const DEBUG_LOG = path.resolve(process.cwd(), 'data', 'selfheal-debug.log');
 function debugLog(msg: string): void {
@@ -146,6 +147,8 @@ export async function healFailures(
       updated.push(fix.path);
     }
   }
-  project.scripts = scripts;
+  // Healed files can contain the same JSON-escape corruption the generator
+  // produces — validate and repair before they reach the next run.
+  project.scripts = fixes.length ? await repairSyntaxErrors(scripts) : scripts;
   return { updated, mocked: false, domProbed: Boolean(domContext) };
 }

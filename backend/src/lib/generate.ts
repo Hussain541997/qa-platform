@@ -46,6 +46,8 @@ function getTs(): typeof import('typescript') | null {
 
 /** Syntactic check only — catches unbalanced braces, bad escapes, stray tokens. */
 export function checkSyntax(file: GeneratedFile): SyntaxCheck {
+  // Only JS/TS files are parse-checked — Java/Python/C# would all "fail".
+  if (!/\.[cm]?[jt]sx?$/.test(file.path)) return { ok: true, errors: [] };
   const ts = getTs();
   if (!ts) return { ok: true, errors: [] };
   const result = ts.transpileModule(file.content, {
@@ -525,7 +527,7 @@ ${locatorRules}
  * for a repair pass. Files that still don't parse are dropped — one broken
  * file can abort an entire Playwright run.
  */
-async function repairSyntaxErrors(files: GeneratedFile[]): Promise<GeneratedFile[]> {
+export async function repairSyntaxErrors(files: GeneratedFile[]): Promise<GeneratedFile[]> {
   const checked = files.map((f) => ({ file: f, check: checkSyntax(f) }));
   const broken = checked.filter((c) => !c.check.ok);
   if (!broken.length) return files;

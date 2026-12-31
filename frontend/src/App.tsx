@@ -150,6 +150,25 @@ export default function App() {
   const recommendations = project?.recommendation ?? [];
   const files = [...(project?.scripts ?? []), ...(project?.ci ?? [])];
 
+  /** djb2 key over joined story IDs — must match backend storiesKey(). */
+  const storiesKeyOf = (list: Story[]): string => {
+    const ids = list.map((s) => s.id ?? '').join(',');
+    let h = 5381;
+    for (let i = 0; i < ids.length; i++) h = ((h << 5) + h + ids.charCodeAt(i)) >>> 0;
+    return `${list.length}:${h.toString(16)}`;
+  };
+  /** djb2 key over "id:storyId" pairs — must match backend casesKey(). */
+  const casesKeyOf = (list: TestCase[]): string => {
+    const ids = list.map((c) => `${c.id ?? ''}:${c.storyId ?? ''}`).join(',');
+    let h = 5381;
+    for (let i = 0; i < ids.length; i++) h = ((h << 5) + h + ids.charCodeAt(i)) >>> 0;
+    return `${list.length}:${h.toString(16)}`;
+  };
+  /** Cases were generated from a different story set — regenerate to realign. */
+  const casesStale = !!(cases.length && project?.casesMeta?.storiesKey && project.casesMeta.storiesKey !== storiesKeyOf(stories));
+  /** Scripts were generated from a different case set. */
+  const scriptsCasesStale = !!(project?.scripts?.length && project.scriptsMeta?.casesKey && cases.length && project.scriptsMeta.casesKey !== casesKeyOf(cases));
+
   /** Normalize a failure's file path to a generated-script path for matching. */
   const normFailPath = (p?: string) =>
     (p ?? '').replace(/\\/g, '/').replace(/^tests\/generated\/[^/]+\//, '');
@@ -169,7 +188,8 @@ export default function App() {
     project?.scriptsMeta && project.scripts?.length && (
       (project.scriptsMeta.framework && project.scriptsMeta.framework !== (selectedFramework || project.framework)) ||
       (project.scriptsMeta.designPattern && project.scriptsMeta.designPattern !== designPattern) ||
-      (project.scriptsMeta.language && project.scriptsMeta.language !== language)
+      (project.scriptsMeta.language && project.scriptsMeta.language !== language) ||
+      scriptsCasesStale
     )
   );
   const ciStale = Boolean(project?.ciMeta?.ciSystem && project.ci?.length && project.ciMeta.ciSystem !== ciSystem);
@@ -842,6 +862,11 @@ export default function App() {
         {step === 3 && project && (
           <section>
             <StepHead step={3} />
+            {casesStale && (
+              <div className="stale-banner">
+                ⚠ Stories changed since these cases were generated — some cases may reference missing stories. Regenerate cases to realign.
+              </div>
+            )}
             {scenarios.length > 0 && (
               <p className="muted" style={{ marginBottom: 14 }}>
                 {scenarios.length} scenarios —{' '}

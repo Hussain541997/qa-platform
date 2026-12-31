@@ -51,9 +51,11 @@ export interface Project {
   recommendation?: unknown;
   scripts?: GeneratedFile[];
   /** Settings the scripts were generated with — UI flags staleness on mismatch. */
-  scriptsMeta?: { framework?: string; designPattern?: string; language?: string; at?: string };
+  scriptsMeta?: { framework?: string; designPattern?: string; language?: string; casesKey?: string; at?: string };
   ci?: GeneratedFile[];
   ciMeta?: { ciSystem?: string; at?: string };
+  /** Settings the test cases were generated from — UI flags staleness on story changes. */
+  casesMeta?: { storiesKey?: string; at?: string };
   execution?: ExecutionResult;
   /** Per-project artifact capture toggles (default: all on for failures). */
   executionOptions?: { trace?: boolean; video?: boolean; screenshot?: boolean };
@@ -115,6 +117,25 @@ export function getProject(id: string): Project | undefined {
 
 export function listProjects(): Project[] {
   return [...projects.values()].sort((a, b) => b.createdAt.localeCompare(a.createdAt));
+}
+
+/** Stable key for a stories array — djb2 over joined IDs. Used for staleness checks. */
+export function storiesKey(stories: unknown): string {
+  const ids = (Array.isArray(stories) ? stories : [])
+    .map((s) => (s as { id?: string })?.id ?? '')
+    .join(',');
+  let h = 5381;
+  for (let i = 0; i < ids.length; i++) h = ((h << 5) + h + ids.charCodeAt(i)) >>> 0;
+  return `${ids.split(',').length}:${h.toString(16)}`;
+}
+
+/** Same for the test-case set (IDs + storyIds). */
+export function casesKey(testCases: unknown): string {
+  const tc = (testCases as { testCases?: Array<{ id?: string; storyId?: string }> })?.testCases ?? [];
+  const ids = tc.map((c) => `${c.id ?? ''}:${c.storyId ?? ''}`).join(',');
+  let h = 5381;
+  for (let i = 0; i < ids.length; i++) h = ((h << 5) + h + ids.charCodeAt(i)) >>> 0;
+  return `${tc.length}:${h.toString(16)}`;
 }
 
 export function deleteProject(id: string): boolean {

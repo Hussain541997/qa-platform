@@ -66,7 +66,8 @@ export interface Project {
     ciSystem?: string;
   };
   scripts?: Array<{ path: string; content: string }>;
-  scriptsMeta?: { framework?: string; designPattern?: string; language?: string; at?: string };
+  scriptsMeta?: { framework?: string; designPattern?: string; language?: string; casesKey?: string; at?: string };
+  casesMeta?: { storiesKey?: string; at?: string };
   ci?: Array<{ path: string; content: string }>;
   ciMeta?: { ciSystem?: string; at?: string };
 }
