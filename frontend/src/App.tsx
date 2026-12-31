@@ -38,6 +38,9 @@ interface Story {
   story: string;
   acceptanceCriteria?: string[];
   priority?: string;
+  /** Management tool the story was imported from (absent = PRD-generated). */
+  source?: string;
+  rationale?: string;
 }
 interface TestCase {
   id: string;
@@ -79,6 +82,8 @@ export default function App() {
   const [importProvider, setImportProvider] = useState('jira');
   const [importQuery, setImportQuery] = useState('');
   const [importRepo, setImportRepo] = useState('');
+  const [importMode, setImportMode] = useState<'replace' | 'append'>('replace');
+  const [storyFilter, setStoryFilter] = useState<string>('all');
 
   // wizard state
   const [appName, setAppName] = useState('');
@@ -183,6 +188,18 @@ export default function App() {
         return s ? `${s.expected}✓ ${s.unexpected}✗` : '';
       }
       default: return '';
+    }
+  };
+
+  /** Whether credentials for a management tool look configured (masked counts as set). */
+  const toolConfigured = (p: string): boolean => {
+    const set = (v?: string) => !!v && v !== '';
+    switch (p) {
+      case 'jira': return set(toolCreds.jiraBaseUrl) && set(toolCreds.jiraEmail) && set(toolCreds.jiraToken);
+      case 'ado': return set(toolCreds.adoOrg) && set(toolCreds.adoProject) && set(toolCreds.adoPat);
+      case 'linear': return set(toolCreds.linearKey);
+      case 'github': return set(toolCreds.githubToken); // GITHUB_TOKEN env is a server-side fallback
+      default: return false;
     }
   };
 
@@ -664,8 +681,17 @@ export default function App() {
             <StepHead step={2} />
 
             <div className="card import-card">
-              <h3 style={{ marginTop: 0 }}>Import from management tool</h3>
-              <div className="row" style={{ flexWrap: 'wrap' }}>
+              <div className="row" style={{ justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 8 }}>
+                <h3 style={{ margin: 0 }}>Import from management tool</h3>
+                <div className="row" style={{ gap: 6 }}>
+                  {([['jira', 'Jira'], ['ado', 'Azure DevOps'], ['linear', 'Linear'], ['github', 'GitHub']] as const).map(([p, label]) => (
+                    <span key={p} className={`badge tool-badge ${toolConfigured(p) ? 'tool-on' : 'tool-off'}`} title={toolConfigured(p) ? 'Credentials configured' : 'No credentials — configure on home screen'}>
+                      {label} {toolConfigured(p) ? '●' : '○'}
+                    </span>
+                  ))}
+                </div>
+              </div>
+              <div className="row" style={{ flexWrap: 'wrap', marginTop: 10 }}>
                 <select value={importProvider} onChange={(e) => setImportProvider(e.target.value)} aria-label="Import provider">
                   <option value="jira">Jira</option>
                   <option value="ado">Azure DevOps</option>
@@ -694,7 +720,8 @@ export default function App() {
                       const res = await api.importStories(project.id, {
                         provider: importProvider,
                         query: importQuery.trim() || undefined,
-                        repo: importRepo.trim() || undefined
+                        repo: importRepo.trim() || undefined,
+                        mode: importMode
                       });
                       await refresh();
                       toast(`Imported ${res.count} stories from ${importProvider}`);
@@ -704,8 +731,16 @@ export default function App() {
                   Import stories
                 </button>
               </div>
-              <p className="muted" style={{ fontSize: 12, marginBottom: 0 }}>
-                Credentials are configured on the home screen under “Management tool credentials”.
+              <div className="row" style={{ marginTop: 10, gap: 14 }}>
+                <label className="check">
+                  <input type="radio" name="importMode" checked={importMode === 'replace'} onChange={() => setImportMode('replace')} /> Replace existing stories
+                </label>
+                <label className="check">
+                  <input type="radio" name="importMode" checked={importMode === 'append'} onChange={() => setImportMode('append')} /> Append to existing
+                </label>
+              </div>
+              <p className="muted" style={{ fontSize: 12, marginBottom: 0, marginTop: 8 }}>
+                Credentials are configured on the home screen under “Management tool credentials”. Imported stories keep their ticket ID and tool badge.
               </p>
             </div>
             {stories.length === 0 ? (
@@ -726,7 +761,23 @@ export default function App() {
               </>
             ) : (
               <>
-                <div className="row" style={{ marginBottom: 10 }}>
+                <div className="row" style={{ marginBottom: 10, justifyContent: 'space-between' }}>
+                  <div className="row" style={{ gap: 6 }}>
+                    <span className="muted" style={{ fontSize: 12.5 }}>
+                      {stories.length} stories
+                      {stories.some((s) => s.source) && <> · {stories.filter((s) => s.source).length} imported</>}
+                    </span>
+                    {['all', ...[...new Set(stories.map((s) => s.priority).filter(Boolean))] as string[]].map((p) => (
+                      <button
+                        key={p}
+                        className={`ghost filter-chip ${storyFilter === p ? 'active' : ''}`}
+                        onClick={() => setStoryFilter(p)}
+                        style={{ padding: '4px 11px', fontSize: 12 }}
+                      >
+                        {p === 'all' ? 'All' : p}
+                      </button>
+                    ))}
+                  </div>
                   <button
                     className="ghost"
                     disabled={busy}
@@ -737,27 +788,51 @@ export default function App() {
                       }, 'Stories regenerated')
                     }
                   >
-                    ↻ Regenerate
+                    ↻ Regenerate from PRD
                   </button>
                 </div>
                 <div className="card-list">
-                {stories.map((s, i) => (
-                  <details className="card story-card" key={s.id ?? i} open={i === 0}>
-                    <summary>
-                      <strong>{s.id}</strong>
-                      {s.priority && <span className={`badge pri-${(s.priority ?? '').toLowerCase()}`}>{s.priority}</span>}
-                      <span className="story-title">{s.title ?? s.story?.slice(0, 70)}</span>
-                    </summary>
-                    <div className="card-body">
-                      <p>{s.story}</p>
-                      {s.acceptanceCriteria && (
-                        <ul>
-                          {s.acceptanceCriteria.map((c, j) => <li key={j}>{c}</li>)}
-                        </ul>
-                      )}
-                    </div>
-                  </details>
-                ))}
+                {stories
+                  .filter((s) => storyFilter === 'all' || s.priority === storyFilter)
+                  .map((s, i) => {
+                    const caseCount = cases.filter((c) => c.storyId === s.id).length;
+                    return (
+                      <details className="card story-card" key={s.id ?? i} open={i === 0}>
+                        <summary>
+                          <strong>{s.id}</strong>
+                          {s.source && <span className="badge source-badge">{s.source}</span>}
+                          {s.priority && <span className={`badge pri-${(s.priority ?? '').toLowerCase()}`}>{s.priority}</span>}
+                          <span className="story-title">{s.title ?? s.story?.slice(0, 70)}</span>
+                          {caseCount > 0 && <span className="badge case-count">{caseCount} cases</span>}
+                        </summary>
+                        <div className="card-body">
+                          <p>{s.story}</p>
+                          {s.acceptanceCriteria && s.acceptanceCriteria.length > 0 && (
+                            <>
+                              <h4>Acceptance criteria</h4>
+                              <ul>
+                                {s.acceptanceCriteria.map((c, j) => <li key={j}>{c}</li>)}
+                              </ul>
+                            </>
+                          )}
+                          <div className="row" style={{ marginTop: 10, justifyContent: 'flex-end' }}>
+                            <button
+                              className="icon-btn"
+                              disabled={busy}
+                              onClick={() =>
+                                run('Updating stories…', async () => {
+                                  await api.updateStories(project.id, stories.filter((x) => x.id !== s.id));
+                                  await refresh();
+                                }, 'Story removed')
+                              }
+                            >
+                              ✕ Remove
+                            </button>
+                          </div>
+                        </div>
+                      </details>
+                    );
+                  })}
                 </div>
               </>
             )}
@@ -1429,9 +1504,15 @@ export default function App() {
                   {f === 'md' ? 'markdown' : f === 'junit' ? 'junit xml' : f}
                 </a>
               ))}
+              <a className="badge" href={api.allureUrl(project.id)} style={{ textDecoration: 'none' }} title="Download allure-results ZIP — unzip then run: npx allure generate allure-results -o report">
+                allure.zip ⬇
+              </a>
               <a href={api.downloadUrl(project.id)}>
                 <button className="ghost" type="button">⬇ Download project (.zip)</button>
               </a>
+              <span className="muted" style={{ fontSize: 12 }}>
+                Allure: unzip <code>allure-results/</code> and run <code>npx allure generate allure-results -o report</code> — or use the Allure CI plugin.
+              </span>
             </div>
             <div className="action-row">
               <a href={api.reportUrl(project.id)} target="_blank" rel="noreferrer">

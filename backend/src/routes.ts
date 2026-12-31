@@ -3,6 +3,7 @@ import multer from 'multer';
 import os from 'node:os';
 import path from 'node:path';
 import fs from 'node:fs/promises';
+import fsSync from 'node:fs';
 import {
   createProject,
   deleteProject,
@@ -20,7 +21,7 @@ import { recommendFrameworks, type RecommendationInput } from './lib/recommend.j
 import { generateStories, generateTestCases, generateScripts, generateCi, checkSyntax } from './lib/generate.js';
 import { executeProject } from './lib/execute.js';
 import { healFailures } from './lib/selfheal.js';
-import { reportJson, reportJunit, reportCsv, reportMarkdown } from './lib/reports.js';
+import { reportJson, reportJunit, reportCsv, reportMarkdown, allureResults } from './lib/reports.js';
 import { buildZip } from './lib/zip.js';
 import { activeProvider, providerKeySet, readSettings, saveSettings } from './lib/settings.js';
 import { importStories, PROVIDERS, type StoryProvider, type ToolCredentials } from './lib/integrations.js';
@@ -220,9 +221,11 @@ router.post(
         query: asTrimmedString(req.body?.query, 2000),
         repo: asTrimmedString(req.body?.repo, 300)
       }, creds);
-      project.stories = stories;
+      const mode = asTrimmedString(req.body?.mode, 10);
+      const existing = Array.isArray(project.stories) ? (project.stories as unknown[]) : [];
+      project.stories = mode === 'append' ? [...existing, ...stories] : stories;
       save(project);
-      res.json({ count: stories.length, stories });
+      res.json({ count: stories.length, total: (project.stories as unknown[]).length, stories });
     } catch (error) {
       res.status(422).json({ error: error instanceof Error ? error.message : String(error) });
     }
@@ -241,6 +244,22 @@ router.post(
     } catch (error) {
       res.status(422).json({ error: error instanceof Error ? error.message : String(error) });
     }
+  })
+);
+
+router.put(
+  '/projects/:id/stories',
+  asyncHandler(async (req, res) => {
+    const project = projectOr404(req, res);
+    if (!project) return;
+    const stories = req.body?.stories;
+    if (!Array.isArray(stories)) {
+      badRequest(res, 'Body must be { stories: [...] }');
+      return;
+    }
+    project.stories = stories;
+    save(project);
+    res.json({ ok: true, count: stories.length });
   })
 );
 
@@ -472,7 +491,34 @@ router.post(
   })
 );
 
-router.get('/projects/:id/report', (req, res) => {
+/** Builds a ZIP containing allure-results/ (result JSONs + embedded artifacts). */
+async function allureZip(project: Project): Promise<Buffer> {
+  const { files, attachments } = allureResults(project);
+  const entries: Array<{ name: string; content: string | Buffer }> = files.map((f) => ({ name: f.name, content: f.content }));
+  const base = path.resolve(process.cwd(), 'data', 'artifacts', project.id);
+  for (const a of attachments) {
+    const p = path.resolve(base, a.artifact);
+    if (p.startsWith(base + path.sep) && fsSync.existsSync(p)) {
+      entries.push({ name: `allure-results/${a.source}`, content: await fs.readFile(p) });
+    }
+  }
+  return buildZip(entries);
+}
+
+function sendZip(res: Response, project: Project, zip: Buffer, suffix: string) {
+  const name = `${(project.appName ?? project.id).replace(/[^\w-]+/g, '-').toLowerCase()}-${suffix}.zip`;
+  res.setHeader('Content-Type', 'application/zip');
+  res.setHeader('Content-Disposition', `attachment; filename="${name}"`);
+  res.send(zip);
+}
+
+router.get('/projects/:id/allure', asyncHandler(async (req, res) => {
+  const project = projectOr404(req, res);
+  if (!project) return;
+  sendZip(res, project, await allureZip(project), 'allure-results');
+}));
+
+router.get('/projects/:id/report', asyncHandler(async (req, res) => {
   const project = projectOr404(req, res);
   if (!project) return;
   const format = asTrimmedString(req.query.format, 20) ?? 'html';
@@ -486,15 +532,17 @@ router.get('/projects/:id/report', (req, res) => {
     case 'md':
     case 'markdown':
       return res.type('text/markdown').send(reportMarkdown(project));
+    case 'allure':
+      return sendZip(res, project, await allureZip(project), 'allure-results');
     default:
       return res.type('html').send(renderReport(project));
   }
-});
+}));
 
 router.get('/projects/:id/download', (req, res) => {
   const project = projectOr404(req, res);
   if (!project) return;
-  const entries = [
+  const entries: Array<{ name: string; content: string | Buffer }> = [
     ...(project.scripts ?? []),
     ...(project.ci ?? [])
   ].map((f) => ({ name: f.path, content: f.content }));
@@ -506,12 +554,18 @@ router.get('/projects/:id/download', (req, res) => {
     { name: 'test-cases.json', content: JSON.stringify(project.testCases ?? {}, null, 2) },
     { name: 'user-stories.json', content: JSON.stringify(project.stories ?? [], null, 2) }
   );
+  // Allure results + matched failure artifacts so the ZIP is report-ready.
+  const allure = allureResults(project);
+  entries.push(...allure.files.map((f) => ({ name: f.name, content: f.content })));
+  const artBase = path.resolve(process.cwd(), 'data', 'artifacts', project.id);
+  for (const a of allure.attachments) {
+    const p = path.resolve(artBase, a.artifact);
+    if (p.startsWith(artBase + path.sep) && fsSync.existsSync(p)) {
+      entries.push({ name: `allure-results/${a.source}`, content: fsSync.readFileSync(p) });
+    }
+  }
   const safe = entries.filter((f) => f.name && !f.name.includes('..'));
-  const zip = buildZip(safe);
-  const name = `${(project.appName ?? project.id).replace(/[^\w-]+/g, '-').toLowerCase()}-tests.zip`;
-  res.setHeader('Content-Type', 'application/zip');
-  res.setHeader('Content-Disposition', `attachment; filename="${name}"`);
-  res.send(zip);
+  sendZip(res, project, buildZip(safe), 'tests');
 });
 
 router.get('/projects/:id/artifact', (req, res) => {

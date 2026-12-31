@@ -47,7 +47,7 @@ async function collectArtifacts(projectId: string): Promise<ExecutionResult['art
 interface PwSuite {
   title?: string;
   file?: string;
-  specs?: Array<{ title?: string; ok?: boolean; file?: string; tests?: Array<{ status?: string; results?: Array<{ error?: { message?: string } }> }> }>;
+  specs?: Array<{ title?: string; ok?: boolean; file?: string; tests?: Array<{ status?: string; results?: Array<{ error?: { message?: string }; duration?: number }> }> }>;
   suites?: PwSuite[];
 }
 
@@ -60,6 +60,32 @@ function collectFailures(suites: PwSuite[] = [], out: ExecutionResult['failures'
       }
     }
     collectFailures(suite.suites, out);
+  }
+  return out;
+}
+
+function collectTests(suites: PwSuite[] = [], out: NonNullable<ExecutionResult['tests']> = []): NonNullable<ExecutionResult['tests']> {
+  for (const suite of suites) {
+    for (const spec of suite.specs ?? []) {
+      const statuses = (spec.tests ?? []).map((t) => t.status ?? '');
+      const status =
+        statuses.includes('flaky') ? 'flaky' as const
+        : statuses.length > 0 && statuses.every((s) => s === 'skipped') ? 'skipped' as const
+        : spec.ok === false ? 'failed' as const
+        : spec.ok === true ? 'passed' as const
+        : 'skipped' as const;
+      const results = (spec.tests ?? []).flatMap((t) => t.results ?? []);
+      const durationMs = results.reduce((a, r) => a + (r.duration ?? 0), 0) || undefined;
+      const error = results.find((r) => r.error)?.error?.message?.slice(0, 500);
+      out.push({
+        title: spec.title ?? suite.title ?? 'unknown',
+        file: spec.file ?? suite.file,
+        status,
+        durationMs,
+        error
+      });
+    }
+    collectTests(suite.suites, out);
   }
   return out;
 }
@@ -172,6 +198,7 @@ export async function executeProject(project: Project): Promise<ExecutionResult>
           durationMs: stats.duration ?? Date.now() - started
         },
         failures: collectFailures(report.suites),
+        tests: collectTests(report.suites),
         filesWritten: written,
         filesSkipped: skipped,
         durationMs: Date.now() - started,
@@ -294,6 +321,22 @@ function collectCyFailures(results: CyJson['results'] = []): ExecutionResult['fa
   return out;
 }
 
+function collectCyTests(results: CyJson['results'] = []): NonNullable<ExecutionResult['tests']> {
+  const out: NonNullable<ExecutionResult['tests']> = [];
+  for (const spec of results ?? []) {
+    for (const t of spec.tests ?? []) {
+      const attempts = t.tests ?? [];
+      const status =
+        attempts.some((a) => a.status === 'failed') ? 'failed' as const
+        : attempts.every((a) => a.status === 'pending') ? 'skipped' as const
+        : 'passed' as const;
+      const error = attempts.find((a) => a.status === 'failed')?.displayError?.slice(0, 500);
+      out.push({ title: t.title ?? spec.name ?? 'unknown', file: spec.name, status, error });
+    }
+  }
+  return out;
+}
+
 async function ensureCypressInstalled(): Promise<string | null> {
   const candidates = [
     path.join(CY_RUNNER, 'node_modules', 'cypress', 'bin', 'cypress'),
@@ -333,6 +376,7 @@ async function executeCypress(project: Project): Promise<ExecutionResult> {
       supported: true, framework: 'Cypress',
       stats: { expected: s.passes ?? 0, unexpected: s.failures ?? 0, flaky: 0, skipped: s.pending ?? 0, durationMs: s.duration ?? Date.now() - started },
       failures: collectCyFailures(report.results),
+      tests: collectCyTests(report.results),
       filesWritten: written, filesSkipped: skipped,
       durationMs: Date.now() - started, ranAt: new Date().toISOString()
     };
@@ -346,6 +390,7 @@ async function executeCypress(project: Project): Promise<ExecutionResult> {
         supported: true, framework: 'Cypress',
         stats: { expected: s.passes ?? 0, unexpected: s.failures ?? 0, flaky: 0, skipped: s.pending ?? 0, durationMs: s.duration ?? Date.now() - started },
         failures: collectCyFailures(report.results),
+        tests: collectCyTests(report.results),
         filesWritten: written, filesSkipped: skipped,
         durationMs: Date.now() - started, ranAt: new Date().toISOString()
       };
@@ -402,19 +447,27 @@ async function executePytest(project: Project): Promise<ExecutionResult> {
 
   let stats = { expected: 0, unexpected: 0, flaky: 0, skipped: 0 };
   const failures: NonNullable<ExecutionResult['failures']> = [];
+  const tests: NonNullable<ExecutionResult['tests']> = [];
   try {
     const xml = await fs.readFile(junitPath, 'utf8');
     const suite = xml.match(/<testsuite[^>]*>/)?.[0] ?? '';
     const num = (k: string) => Number(suite.match(new RegExp(`${k}="(\\d+)"`))?.[1] ?? 0);
     stats = { expected: num('tests') - num('failures') - num('errors') - num('skipped'), unexpected: num('failures') + num('errors'), flaky: 0, skipped: num('skipped') };
-    for (const m of xml.matchAll(/<testcase[^>]*name="([^"]+)"[^>]*>[\s\S]*?<failure[\s\S]*?<\/failure>/g)) {
-      failures.push({ title: m[1], error: undefined });
+    for (const m of xml.matchAll(/<testcase[^>]*name="([^"]+)"[^>]*>([\s\S]*?)<\/testcase>|<testcase[^>]*name="([^"]+)"[^>]*\/>/g)) {
+      const name = m[1] ?? m[3] ?? 'unknown';
+      const inner = m[2] ?? '';
+      const cls = m[0].match(/classname="([^"]+)"/)?.[1];
+      const failed = /<(failure|error)[\s>]/.test(inner);
+      const skipped = /<skipped[\s>]/.test(inner);
+      const status = failed ? 'failed' as const : skipped ? 'skipped' as const : 'passed' as const;
+      if (failed) failures.push({ title: name, file: cls, error: undefined });
+      tests.push({ title: name, file: cls, status });
     }
   } catch { /* report missing */ }
 
   return {
     supported: true, framework: 'pytest', stats: { ...stats, durationMs: Date.now() - started },
-    failures, filesWritten: written, filesSkipped: skipped,
+    failures, tests, filesWritten: written, filesSkipped: skipped,
     durationMs: Date.now() - started, ranAt: new Date().toISOString()
   };
 }

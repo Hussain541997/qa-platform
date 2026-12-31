@@ -126,8 +126,10 @@ export const api = {
   createPR: (id: string, repoUrl?: string) =>
     req<{ url: string; number: number; branch: string }>(`/projects/${id}/pr`, json('POST', { repoUrl })),
   stories: (id: string) => req<{ stories: unknown }>(`/projects/${id}/stories`, { method: 'POST' }),
-  importStories: (id: string, body: { provider: string; query?: string; repo?: string }) =>
-    req<{ count: number; stories: unknown }>(`/projects/${id}/import-stories`, json('POST', body)),
+  importStories: (id: string, body: { provider: string; query?: string; repo?: string; mode?: 'append' | 'replace' }) =>
+    req<{ count: number; total: number; stories: unknown }>(`/projects/${id}/import-stories`, json('POST', body)),
+  updateStories: (id: string, stories: unknown[]) =>
+    req<{ ok: boolean; count: number }>(`/projects/${id}/stories`, json('PUT', { stories })),
   testCases: (id: string) => req<{ testCases: unknown }>(`/projects/${id}/test-cases`, { method: 'POST' }),
   analyzeRepo: (id: string, repoUrl: string, appType?: string, teamLanguage?: string) =>
     req<{ repo: unknown; recommendation: Project['recommendation'] }>(
@@ -151,6 +153,7 @@ export const api = {
   reportUrl: (id: string, format?: string) =>
     `/api/projects/${id}/report${format ? `?format=${format}` : ''}`,
   downloadUrl: (id: string) => `/api/projects/${id}/download`,
+  allureUrl: (id: string) => `/api/projects/${id}/allure`,
   artifactUrl: (id: string, name: string) =>
     `/api/projects/${id}/artifact?name=${encodeURIComponent(name)}`,
   ci: (id: string, ciSystem?: string, framework?: string, opts?: {

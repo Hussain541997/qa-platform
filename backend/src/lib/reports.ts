@@ -1,3 +1,4 @@
+import { randomUUID } from 'node:crypto';
 import type { Project } from './store.js';
 
 interface Case {
@@ -128,4 +129,133 @@ export function reportMarkdown(project: Project): string {
   lines.push('', '## Generated files', '');
   for (const f of [...(project.scripts ?? []), ...(project.ci ?? [])]) lines.push(`- \`${f.path}\``);
   return lines.filter((l) => l !== undefined).join('\n');
+}
+
+/* ------------------------------ Allure ---------------------------------- */
+
+export interface AllureAttachmentRef {
+  /** Result-file uuid the attachment belongs to. */
+  uuid: string;
+  /** Filename inside allure-results/ that the result JSON references. */
+  source: string;
+  /** Artifact name under data/artifacts/<projectId>/ to embed. */
+  artifact: string;
+  type: string;
+}
+
+export interface AllureOutput {
+  files: Array<{ name: string; content: string }>;
+  attachments: AllureAttachmentRef[];
+}
+
+function slug(s: string): string {
+  return s.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '');
+}
+function historyHash(s: string): string {
+  let h = 5381;
+  for (let i = 0; i < s.length; i++) h = ((h << 5) + h + s.charCodeAt(i)) >>> 0;
+  return h.toString(16).padStart(8, '0');
+}
+const MIME: Record<string, string> = { png: 'image/png', jpg: 'image/jpeg', jpeg: 'image/jpeg', webm: 'video/webm', mp4: 'video/mp4', zip: 'application/zip' };
+
+/**
+ * Generates Allure-compatible result files (allure-results/*.json) from the
+ * last execution. Render with `npx allure generate allure-results -o report`
+ * or open in any Allure-compatible CI reporting plugin.
+ */
+export function allureResults(project: Project): AllureOutput {
+  const ex = project.execution;
+  const ranAt = ex?.ranAt ? Date.parse(ex.ranAt) : Date.now();
+  const totalMs = ex?.durationMs ?? ex?.stats?.durationMs ?? 0;
+
+  // Per-test list when the runner provided one; otherwise synthesize from
+  // failures + stats so older executions still produce a report.
+  let tests = ex?.tests ?? [];
+  if (!tests.length && ex?.stats) {
+    const s = ex.stats;
+    tests = [
+      ...Array.from({ length: s.expected }, (_, i) => ({ title: `Passed test ${i + 1}`, status: 'passed' as const })),
+      ...(ex.failures ?? []).map((f) => ({ title: f.title, file: f.file, status: 'failed' as const, error: f.error })),
+      ...Array.from({ length: s.skipped }, (_, i) => ({ title: `Skipped test ${i + 1}`, status: 'skipped' as const }))
+    ];
+  }
+
+  const artifacts = ex?.artifacts ?? [];
+  const shots = artifacts.filter((a) => a.kind === 'screenshot');
+  const usedArtifacts = new Set<string>();
+  const attachments: AllureAttachmentRef[] = [];
+  const files: AllureOutput['files'] = [];
+
+  const categories = {
+    uuid: randomUUID(),
+    categories: [
+      { name: 'Product defect', matchedStatuses: ['failed'] },
+      { name: 'Test defect', matchedStatuses: ['broken'] },
+      { name: 'Outdated test', matchedStatuses: ['broken'] }
+    ]
+  };
+  files.push({ name: 'allure-results/categories.json', content: JSON.stringify(categories, null, 2) });
+  files.push({
+    name: 'allure-results/environment.properties',
+    content: [
+      `app=${project.appName ?? project.id}`,
+      `target=${project.targetUrl ?? ''}`,
+      `framework=${project.framework ?? ''}`,
+      `language=${project.selection?.language ?? ''}`,
+      `executedAt=${ex?.ranAt ?? ''}`
+    ].join('\n')
+  });
+
+  for (const [i, t] of tests.entries()) {
+    const uuid = randomUUID();
+    const fullName = [t.file, t.title].filter(Boolean).join(' › ') || t.title;
+    const status = t.status === 'failed' ? 'failed' : t.status === 'skipped' ? 'skipped' : t.status === 'flaky' ? 'broken' : 'passed';
+    const durationMs = t.durationMs ?? (tests.length ? Math.round(totalMs / tests.length) : 0);
+    const fileLabels = [
+      { name: 'suite', value: t.file ?? 'generated' },
+      { name: 'subSuite', value: project.appName ?? project.id },
+      { name: 'host', value: 'local' },
+      { name: 'thread', value: 'main' },
+      { name: 'framework', value: project.framework ?? 'unknown' }
+    ];
+
+    // Best-effort match a failure screenshot artifact to this test.
+    const attRefs: Array<{ name: string; source: string; type: string }> = [];
+    if (status === 'failed' && shots.length) {
+      const want = slug(`${t.file ?? ''} ${t.title}`);
+      const match = shots.find((a) => !usedArtifacts.has(a.name) && want && slug(a.label).split('-').some((w) => w.length > 3 && want.includes(w)));
+      const art = match ?? shots.find((a) => !usedArtifacts.has(a.name));
+      if (art) {
+        usedArtifacts.add(art.name);
+        const ext = art.name.split('.').pop() ?? 'png';
+        const source = `${uuid}-0.${ext}`;
+        const mime = MIME[ext] ?? 'application/octet-stream';
+        attRefs.push({ name: art.kind, source, type: mime });
+        attachments.push({ uuid, source, artifact: art.name, type: mime });
+      }
+    }
+
+    const result = {
+      uuid,
+      historyId: historyHash(fullName),
+      testCaseId: uuid,
+      fullName,
+      labels: fileLabels,
+      links: [],
+      name: t.title,
+      status,
+      statusDetails: t.error || status !== 'passed'
+        ? { known: status === 'failed', message: (t.error ?? `Test ${status}`).slice(0, 2000), trace: t.error ?? '' }
+        : undefined,
+      stage: 'finished',
+      steps: [],
+      attachments: attRefs,
+      parameters: [],
+      start: ranAt + i,
+      stop: ranAt + i + durationMs
+    };
+    files.push({ name: `allure-results/${uuid}-result.json`, content: JSON.stringify(result, null, 2) });
+  }
+
+  return { files, attachments };
 }

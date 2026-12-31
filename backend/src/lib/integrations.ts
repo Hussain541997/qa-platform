@@ -14,6 +14,8 @@ export interface ImportedStory {
   acceptanceCriteria?: string[];
   priority?: 'P0' | 'P1' | 'P2';
   rationale?: string;
+  /** Management tool the story was imported from (absent = generated from PRD). */
+  source?: string;
 }
 
 export type StoryProvider = 'jira' | 'ado' | 'linear' | 'github';
@@ -77,7 +79,8 @@ function toStory(raw: { id: string; title: string; body?: string; priority?: str
     story: `As a user, ${body ? body : `I want to complete ${raw.title}`} (imported from ${raw.source} ${raw.id}).`,
     acceptanceCriteria: body ? [body.slice(0, 300)] : undefined,
     priority: mapPriority(raw.priority),
-    rationale: `Imported from ${raw.source}`
+    rationale: `Imported from ${raw.source}`,
+    source: raw.source
   };
 }
 
