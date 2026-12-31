@@ -61,25 +61,21 @@ export async function executeProject(project: Project): Promise<ExecutionResult>
   await fs.rm(stageDir, { recursive: true, force: true });
   await fs.mkdir(stageDir, { recursive: true });
 
-  // Stage only runnable spec files; helpers/page objects keep their relative
-  // structure under the stage dir so imports resolve when possible.
+  // Stage ALL generated files preserving their relative structure — specs,
+  // page objects and fixtures must keep their import paths intact.
   let written = 0;
   let skipped = 0;
-  const usedNames = new Set<string>();
   for (const file of project.scripts) {
-    const base = path.basename(file.path);
-    if (!/\.(spec|test)\.[jt]sx?$/.test(base)) {
-      skipped++;
-      continue;
-    }
-    let name = base;
-    while (usedNames.has(name)) name = `x-${name}`;
-    usedNames.add(name);
-    await fs.writeFile(path.join(stageDir, name), file.content, 'utf8');
+    const rel = file.path.replace(/^\.\//, '');
+    if (rel.includes('..') || path.isAbsolute(rel)) { skipped++; continue; }
+    const dest = path.join(stageDir, rel);
+    await fs.mkdir(path.dirname(dest), { recursive: true });
+    await fs.writeFile(dest, file.content, 'utf8');
     written++;
   }
+  const specCount = project.scripts.filter((f) => /\.(spec|test)\.[jt]sx?$/.test(f.path)).length;
 
-  if (written === 0) {
+  if (specCount === 0) {
     return { supported: false, framework, reason: 'No runnable *.spec.ts files in generated scripts', filesWritten: 0, filesSkipped: skipped };
   }
 

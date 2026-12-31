@@ -163,7 +163,7 @@ export async function generateScripts(project: Project, framework: string, repo?
   const allCases = (project.testCases as { testCases?: unknown[] })?.testCases ?? [];
   // Chunk cases so each LLM call produces a small, parseable set of files —
   // large suites otherwise truncate the JSON response.
-  const CHUNK = 8;
+  const CHUNK = 15;
   const chunks: unknown[][] = [];
   for (let i = 0; i < Math.max(allCases.length, 1); i += CHUNK) {
     chunks.push(allCases.slice(i, i + CHUNK));
@@ -183,7 +183,8 @@ TEST CASES (JSON subset — generate specs covering ONLY these cases):
 ${cases}
 
 Output ONLY a JSON array of files: [{ "path": "relative/path.ext", "content": "...file contents..." }]
-Include: spec files, page objects/components, fixtures/helpers as appropriate. Keep code complete and runnable — no placeholders like TODO or "...".`;
+Include: spec files, page objects/components, fixtures/helpers as appropriate. Keep code complete and runnable — no placeholders like TODO or "...".
+CRITICAL: every spec file must import { test, expect } from '@playwright/test' and use ONLY built-in fixtures (page, context, request) — do NOT define custom fixtures or require fixture parameters that aren't built-in. If you emit page objects, specs must import them with correct relative paths.`;
 
       const mock = () => JSON.stringify([
         {
@@ -197,16 +198,26 @@ Include: spec files, page objects/components, fixtures/helpers as appropriate. K
   );
 
   const files: GeneratedFile[] = [];
+  const pathCounts = new Map<string, number>();
   for (const settled of results) {
     if (settled.status !== 'fulfilled') continue;
     const batch = Array.isArray(settled.value)
       ? (settled.value as GeneratedFile[]).filter((f) => f && typeof f.path === 'string' && typeof f.content === 'string')
       : [];
     for (const f of batch) {
-      // Later chunks may emit the same spec path — append rather than overwrite.
-      const existing = files.find((x) => x.path === f.path);
-      if (existing) {
-        existing.content += `\n\n/* ---- additional generated cases ---- */\n\n` + f.content;
+      const isSpec = /\.(spec|test)\.[jt]sx?$/.test(f.path);
+      const count = pathCounts.get(f.path) ?? 0;
+      pathCounts.set(f.path, count + 1);
+      if (isSpec && count > 0) {
+        // Same spec emitted by multiple chunks — keep both as separate files
+        // (appending would duplicate imports and break compilation).
+        const m = f.path.match(/^(.*)(\.[^.]+)$/);
+        const stem = m ? m[1] : f.path;
+        const ext = m ? m[2] : '';
+        files.push({ ...f, path: `${stem}.part${count + 1}${ext}` });
+      } else if (!isSpec && count > 0) {
+        // Shared helpers/page objects: keep the first (richest) version only.
+        continue;
       } else {
         files.push(f);
       }

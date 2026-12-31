@@ -113,7 +113,9 @@ export async function complete(prompt: string, mockFn: () => string): Promise<Ll
     } catch (error) {
       lastError = error;
       if (!isRetryable(error) || attempt === 2) break;
-      await sleep(1000 * (attempt + 1));
+      const status = (error as { status?: number }).status;
+      // 429s are usually per-minute rate limits — back off longer.
+      await sleep(status === 429 ? 20_000 * (attempt + 1) : 1_000 * (attempt + 1));
     }
   }
   throw lastError instanceof Error ? lastError : new Error(String(lastError));
