@@ -385,25 +385,142 @@ function dropUnparseable(files: GeneratedFile[]): GeneratedFile[] {
 
 /* ----------------------------------- CI -------------------------------------- */
 
-export function generateCi(project: Project, ciSystem: string, framework: string): GeneratedFile[] {
-  const name = project.appName ?? 'app';
-  const tag = framework === 'REST Assured' || framework === 'Selenium' ? 'mvn test' : 'npx playwright test';
+export interface CiOptions {
+  /** Slack incoming-webhook URL for failure notifications. */
+  slackWebhook?: string;
+  /** Email recipients for failure notifications (Jenkins/GitLab mail). */
+  email?: string;
+  /** Cron expression for scheduled runs (GitHub Actions / GitLab CI). */
+  schedule?: string;
+  /** Run on push to any branch. */
+  onPush?: boolean;
+  /** Run on pull requests. */
+  onPr?: boolean;
+  /** Allow manual workflow_dispatch / pipeline trigger. */
+  manual?: boolean;
+  /** Playwright browser matrix (chromium/firefox/webkit). */
+  browsers?: string[];
+  /** Deployment environment name for approvals/protection rules. */
+  environment?: string;
+}
 
+function ghTriggers(o: CiOptions): string {
+  const lines: string[] = [];
+  if (o.onPush !== false) lines.push('  push:');
+  if (o.onPr !== false) lines.push('  pull_request:');
+  if (o.schedule) lines.push(`  schedule:\n    - cron: '${o.schedule}'`);
+  if (o.manual !== false) lines.push('  workflow_dispatch:');
+  return lines.length ? lines.join('\n') + '\n' : '';
+}
+
+function slackStep(name: string, webhook: string, ref: string): string {
+  if (!webhook) return '';
+  return `
+      - name: Notify Slack on failure
+        if: failure()
+        env:
+          SLACK_WEBHOOK: ${JSON.stringify(webhook)}
+        run: |
+          curl -sf -X POST -H 'Content-type: application/json' \\
+            --data "{\\"text\\":\\"❌ ${name} failed on \${GITHUB_REPOSITORY} (\${GITHUB_REF_NAME}) — \${GITHUB_SERVER_URL}/\${GITHUB_REPOSITORY}/actions/runs/\${GITHUB_RUN_ID}\\"}" \\
+            "$SLACK_WEBHOOK" || true
+`;
+}
+
+type CiStack = 'node-playwright' | 'node-cypress' | 'python-pytest' | 'jvm-maven';
+
+function stackFor(framework: string): CiStack {
+  if (framework === 'Cypress') return 'node-cypress';
+  if (framework === 'pytest') return 'python-pytest';
+  if (['Selenium', 'REST Assured', 'Appium'].includes(framework)) return 'jvm-maven';
+  return 'node-playwright';
+}
+
+const STACK_GH: Record<CiStack, { setup: string; test: string }> = {
+  'node-playwright': {
+    setup: `      - uses: actions/setup-node@v4\n        with:\n          node-version: 20\n          cache: npm\n      - run: npm ci\n      - run: npx playwright install --with-deps \${{ matrix.browser || 'chromium' }}`,
+    test: 'npx playwright test'
+  },
+  'node-cypress': {
+    setup: `      - uses: actions/setup-node@v4\n        with:\n          node-version: 20\n          cache: npm\n      - run: npm ci\n      - run: npx cypress install`,
+    test: 'npx cypress run'
+  },
+  'python-pytest': {
+    setup: `      - uses: actions/setup-python@v5\n        with:\n          python-version: '3.12'\n      - run: pip install pytest requests httpx`,
+    test: 'pytest --junitxml=reports/junit.xml'
+  },
+  'jvm-maven': {
+    setup: `      - uses: actions/setup-java@v4\n        with:\n          distribution: temurin\n          java-version: '17'\n          cache: maven`,
+    test: 'mvn -B verify'
+  }
+};
+
+const STACK_GL_IMAGE: Record<CiStack, string> = {
+  'node-playwright': 'mcr.microsoft.com/playwright:v1.49.0-jammy',
+  'node-cypress': 'cypress/included:13.0.0',
+  'python-pytest': 'python:3.12',
+  'jvm-maven': 'maven:3.9-eclipse-temurin-17'
+};
+
+const STACK_GL_SCRIPT: Record<CiStack, string> = {
+  'node-playwright': '    - npm ci\n    - npx playwright test',
+  'node-cypress': '    - npm ci\n    - npx cypress run',
+  'python-pytest': '    - pip install pytest requests httpx\n    - pytest --junitxml=reports/junit.xml',
+  'jvm-maven': '    - mvn -B verify'
+};
+
+const STACK_JENKINS: Record<CiStack, string> = {
+  'node-playwright': "        sh 'npm ci'\n        sh 'npx playwright install --with-deps chromium'\n        sh 'npx playwright test'",
+  'node-cypress': "        sh 'npm ci'\n        sh 'npx cypress install'\n        sh 'npx cypress run'",
+  'python-pytest': "        sh 'pip install pytest requests httpx'\n        sh 'pytest --junitxml=reports/junit.xml'",
+  'jvm-maven': "        sh 'mvn -B verify'"
+};
+
+export function generateCi(project: Project, ciSystem: string, framework: string, opts: CiOptions = {}): GeneratedFile[] {
+  const name = project.appName ?? 'app';
+  const stack = stackFor(framework);
+  const browsers = (opts.browsers?.length ? opts.browsers : ['chromium']).filter((b) => ['chromium', 'firefox', 'webkit'].includes(b));
+  const useMatrix = stack === 'node-playwright' && browsers.length > 1;
+  const matrixYaml = useMatrix
+    ? `    strategy:\n      fail-fast: false\n      matrix:\n        browser: [${browsers.join(', ')}]\n`
+    : '';
+  const pwTest = useMatrix ? 'npx playwright test --project=${{ matrix.browser }}' : STACK_GH[stack].test;
+  const testCmd = stack === 'node-playwright' ? pwTest : STACK_GH[stack].test;
+  const envLine = opts.environment ? `    environment: ${opts.environment}\n` : '';
+  const artifactPaths = stack === 'node-cypress' ? ['cypress/results/']
+    : stack === 'python-pytest' ? ['reports/']
+    : stack === 'jvm-maven' ? ['target/surefire-reports/']
+    : ['playwright-report/'];
   const files: GeneratedFile[] = [];
+
   if (ciSystem === 'github-actions' || ciSystem === 'GitHub Actions') {
     files.push({
       path: '.github/workflows/qa-tests.yml',
-      content: `name: QA Tests\n\non: [push, pull_request]\n\njobs:\n  test:\n    runs-on: ubuntu-latest\n    steps:\n      - uses: actions/checkout@v4\n      - uses: actions/setup-node@v4\n        with:\n          node-version: 20\n          cache: npm\n      - run: npm ci\n      - run: npx playwright install --with-deps chromium\n      - run: ${tag}\n      - uses: actions/upload-artifact@v4\n        if: always()\n        with:\n          name: qa-report-${name}\n          path: playwright-report/\n`
+      content: `name: QA Tests\n\non:\n${ghTriggers(opts)}\njobs:\n  test:\n    runs-on: ubuntu-latest\n${envLine}${matrixYaml}    steps:\n      - uses: actions/checkout@v4\n${STACK_GH[stack].setup}\n      - run: ${testCmd}\n      - uses: actions/upload-artifact@v4\n        if: always()\n        with:\n          name: qa-report-${name}\n          path: |\n${artifactPaths.map((p) => `            ${p}\n`).join('')}${slackStep(name, opts.slackWebhook ?? '', 'github')}`
     });
   } else if (ciSystem === 'gitlab-ci' || ciSystem === 'GitLab CI') {
+    const rules = [
+      opts.onPush !== false ? '  - if: $CI_PIPELINE_SOURCE == "push"' : '',
+      opts.onPr !== false ? '  - if: $CI_PIPELINE_SOURCE == "merge_request_event"' : '',
+      opts.schedule ? `  - if: $CI_PIPELINE_SOURCE == "schedule"\n    variables:\n      SCHEDULE: "${opts.schedule}"` : '',
+      opts.manual !== false ? '  - if: $CI_PIPELINE_SOURCE == "web"\n    when: manual' : ''
+    ].filter(Boolean).join('\n');
+    const notify = opts.slackWebhook
+      ? `  after_script:\n    - |\n      if [ "$CI_JOB_STATUS" = "failed" ]; then\n        curl -sf -X POST -H 'Content-type: application/json' --data "{\\"text\\":\\"❌ ${name} failed on $CI_PROJECT_PATH ($CI_COMMIT_REF_NAME) — $CI_JOB_URL\\"}" "${opts.slackWebhook}" || true\n      fi\n`
+      : '';
     files.push({
       path: '.gitlab-ci.yml',
-      content: `stages: [test]\n\nqa-tests:\n  stage: test\n  image: mcr.microsoft.com/playwright:v1.49.0-jammy\n  script:\n    - npm ci\n    - npx playwright test\n  artifacts:\n    when: always\n    paths: [playwright-report/]\n`
+      content: `stages: [test]\n\nqa-tests:\n  stage: test\n  image: ${STACK_GL_IMAGE[stack]}\n  rules:\n${rules || '    - when: on_success'}\n  script:\n${STACK_GL_SCRIPT[stack]}\n  artifacts:\n    when: always\n    paths: [${artifactPaths.join(', ')}]\n${notify}`
     });
   } else {
+    const notifyBlock = opts.slackWebhook
+      ? `        slackSend(channel: '#qa-alerts', color: 'danger', message: "❌ ${name} failed on ${opts.environment ?? 'default'} — ${opts.slackWebhook ? 'check Jenkins console' : ''}")`
+      : opts.email
+        ? `        emailext body: 'QA tests failed on ${name} (${opts.environment ?? 'default'}) — ${opts.email}', subject: 'QA failure: ${name}', to: '${opts.email}'`
+        : '';
     files.push({
       path: 'Jenkinsfile',
-      content: `pipeline {\n  agent any\n  stages {\n    stage('Test') {\n      steps {\n        sh 'npm ci'\n        sh 'npx playwright install --with-deps chromium'\n        sh '${tag}'\n      }\n    }\n  }\n  post { always { archiveArtifacts artifacts: 'playwright-report/**' } }\n}\n`
+      content: `pipeline {\n  agent any\n${opts.environment ? `  environment {\n    name '${opts.environment}'\n  }\n` : ''}  stages {\n    stage('Test') {\n      steps {\n${STACK_JENKINS[stack]}\n      }\n    }\n  }\n  post {\n    failure {\n${notifyBlock ? `      ${notifyBlock}\n` : ''}    }\n    always { archiveArtifacts artifacts: '${artifactPaths.join(',')}' }\n  }\n}\n`
     });
   }
   project.ci = files;

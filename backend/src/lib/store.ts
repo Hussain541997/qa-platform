@@ -46,7 +46,10 @@ export interface Project {
   };
   recommendation?: unknown;
   scripts?: GeneratedFile[];
+  /** Settings the scripts were generated with — UI flags staleness on mismatch. */
+  scriptsMeta?: { framework?: string; designPattern?: string; language?: string; at?: string };
   ci?: GeneratedFile[];
+  ciMeta?: { ciSystem?: string; at?: string };
   execution?: ExecutionResult;
 }
 

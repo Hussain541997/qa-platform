@@ -53,7 +53,7 @@ export interface Project {
   prd?: { fileName: string; text: string; charCount: number };
   stories?: unknown;
   testCases?: unknown;
-  repo?: { repoUrl?: string; detectedFrameworks?: string[]; signals?: { ciSystems?: string[] } };
+  repo?: { repoUrl?: string; detectedFrameworks?: string[]; signals?: { ciSystems?: string[]; languages?: string[] } };
   pullRequest?: { url: string; number: number; branch: string };
   recommendation?: Array<{ framework: string; score: number; reasons: string[] }>;
   framework?: string;
@@ -64,7 +64,9 @@ export interface Project {
     ciSystem?: string;
   };
   scripts?: Array<{ path: string; content: string }>;
+  scriptsMeta?: { framework?: string; designPattern?: string; language?: string; at?: string };
   ci?: Array<{ path: string; content: string }>;
+  ciMeta?: { ciSystem?: string; at?: string };
 }
 
 export interface ProjectSummary {
@@ -137,9 +139,13 @@ export const api = {
   reportUrl: (id: string, format?: string) =>
     `/api/projects/${id}/report${format ? `?format=${format}` : ''}`,
   downloadUrl: (id: string) => `/api/projects/${id}/download`,
-  ci: (id: string, ciSystem?: string, framework?: string) =>
-    req<{ files: Array<{ path: string; content: string }> }>(
+  ci: (id: string, ciSystem?: string, framework?: string, opts?: {
+    slackWebhook?: string; email?: string; schedule?: string;
+    onPush?: boolean; onPr?: boolean; manual?: boolean;
+    browsers?: string[]; environment?: string;
+  }) =>
+    req<{ files: Array<{ path: string; content: string }>; ciSystem?: string }>(
       `/projects/${id}/ci`,
-      json('POST', { ciSystem, framework })
+      json('POST', { ciSystem, framework, ...opts })
     )
 };

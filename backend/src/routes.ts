@@ -314,6 +314,12 @@ router.post(
     try {
       project.framework = framework;
       project.scripts = await generateScripts(project, framework, project.repo as never);
+      project.scriptsMeta = {
+        framework,
+        designPattern: project.selection?.designPattern,
+        language: project.selection?.language,
+        at: new Date().toISOString()
+      };
       save(project);
       res.json({ framework, files: project.scripts });
     } catch (error) {
@@ -337,7 +343,18 @@ router.post('/projects/:id/ci', (req, res) => {
     project.selection?.ciSystem ??
     (detected ? ciMap[detected.toLowerCase()] ?? 'github-actions' : 'github-actions');
   const framework = asTrimmedString(req.body?.framework, 50) ?? project.framework ?? 'Playwright';
-  project.ci = generateCi(project, ciSystem, framework);
+  const opts = {
+    slackWebhook: asHttpUrl(req.body?.slackWebhook) ?? undefined,
+    email: asTrimmedString(req.body?.email, 300) ?? undefined,
+    schedule: asTrimmedString(req.body?.schedule, 60) ?? undefined,
+    onPush: req.body?.onPush !== false,
+    onPr: req.body?.onPr !== false,
+    manual: req.body?.manual !== false,
+    browsers: Array.isArray(req.body?.browsers) ? req.body.browsers.filter((b: unknown) => typeof b === 'string') : undefined,
+    environment: asTrimmedString(req.body?.environment, 100) ?? undefined
+  };
+  project.ci = generateCi(project, ciSystem, framework, opts);
+  project.ciMeta = { ciSystem, at: new Date().toISOString() };
   if (!project.selection?.ciSystem) project.selection = { ...project.selection, ciSystem };
   save(project);
   res.json({ files: project.ci, ciSystem });

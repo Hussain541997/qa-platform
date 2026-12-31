@@ -59,6 +59,14 @@ export default function App() {
   const [designPattern, setDesignPattern] = useState('page-object-model');
   const [language, setLanguage] = useState('typescript');
   const [ciSystem, setCiSystem] = useState('github-actions');
+  const [slackWebhook, setSlackWebhook] = useState('');
+  const [notifyEmail, setNotifyEmail] = useState('');
+  const [scheduleCron, setScheduleCron] = useState('');
+  const [envName, setEnvName] = useState('');
+  const [browsers, setBrowsers] = useState<string[]>(['chromium']);
+  const [trigPush, setTrigPush] = useState(true);
+  const [trigPr, setTrigPr] = useState(true);
+  const [trigManual, setTrigManual] = useState(true);
   const [openFile, setOpenFile] = useState('');
   const [editFile, setEditFile] = useState<{ path: string; content: string } | null>(null);
   const [editErrors, setEditErrors] = useState<string[]>([]);
@@ -116,6 +124,26 @@ export default function App() {
   }, [project?.execution]);
   const failuresFor = (path: string) =>
     (project?.execution?.failures ?? []).filter((f) => normFailPath(f.file) === path);
+
+  /** True when generated artifacts were built with different settings than current selections. */
+  const scriptsStale = Boolean(
+    project?.scriptsMeta && project.scripts?.length && (
+      (project.scriptsMeta.framework && project.scriptsMeta.framework !== (selectedFramework || project.framework)) ||
+      (project.scriptsMeta.designPattern && project.scriptsMeta.designPattern !== designPattern) ||
+      (project.scriptsMeta.language && project.scriptsMeta.language !== language)
+    )
+  );
+  const ciStale = Boolean(project?.ciMeta?.ciSystem && project.ci?.length && project.ciMeta.ciSystem !== ciSystem);
+
+  /** Deep links into the repo's actual CI system. */
+  const ciLinks = useMemo(() => {
+    const url = project?.repo?.repoUrl;
+    if (!url) return [] as Array<{ label: string; href: string }>;
+    const base = url.replace(/\/+$/, '');
+    if (/github\.com/i.test(base)) return [{ label: 'Open GitHub Actions', href: `${base}/actions` }];
+    if (/gitlab\.com/i.test(base)) return [{ label: 'Open GitLab Pipelines', href: `${base}/-/pipelines` }];
+    return [{ label: 'Open CI server', href: base }];
+  }, [project?.repo?.repoUrl]);
 
   async function run(label: string, fn: () => Promise<unknown>, okMsg?: string) {
     setBusy(true);
@@ -799,7 +827,17 @@ export default function App() {
         {step === 5 && project && (
           <section>
             <h2>Generate scripts</h2>
-            <p className="muted">Framework: <strong>{selectedFramework || project.framework}</strong>. Code follows the detected repo's conventions.</p>
+            <p className="muted">Framework: <strong>{selectedFramework || project.framework}</strong> · Pattern: <strong>{designPattern.replace(/-/g, ' ')}</strong> · Language: <strong>{language}</strong>. Code follows the detected repo's conventions.</p>
+            {scriptsStale && (
+              <div className="stale-banner">
+                ⚠ These scripts were generated with different settings
+                {project.scriptsMeta?.framework ? ` (framework: ${project.scriptsMeta.framework}` : ''}
+                {project.scriptsMeta?.designPattern ? `, pattern: ${project.scriptsMeta.designPattern.replace(/-/g, ' ')}` : ''}
+                {project.scriptsMeta?.language ? `, language: ${project.scriptsMeta.language}` : ''}
+                {project.scriptsMeta?.framework ? ')' : ''}.
+                Regenerate to apply your current selection — or keep them if your edits should be preserved.
+              </div>
+            )}
             {(project.scripts?.length ?? 0) === 0 ? (
               <button
                 className="primary"
@@ -947,24 +985,86 @@ export default function App() {
         {step === 6 && project && (
           <section>
             <h2>CI/CD pipeline</h2>
-            <div className="row">
+            <p className="muted">
+              Configure triggers, notifications, browsers and environment — the generated pipeline file targets the repo's CI system.
+              {project.repo?.repoUrl && <> Repo: <code>{project.repo.repoUrl}</code></>}
+            </p>
+            {ciLinks.length > 0 && (
+              <div className="row" style={{ marginBottom: 12 }}>
+                {ciLinks.map((l) => (
+                  <a key={l.href} className="badge" href={l.href} target="_blank" rel="noreferrer" style={{ textDecoration: 'none' }}>
+                    {l.label} ↗
+                  </a>
+                ))}
+                <span className="muted" style={{ fontSize: 12 }}>— push the generated file (or PR) to see runs here</span>
+              </div>
+            )}
+            {ciStale && (
+              <div className="stale-banner">
+                ⚠ Pipeline was generated for <strong>{project.ciMeta?.ciSystem}</strong> but <strong>{ciSystem}</strong> is now selected — regenerate to match.
+              </div>
+            )}
+            <div className="form-grid">
+              <label className="field-label">CI system</label>
               <select value={ciSystem} onChange={(e) => setCiSystem(e.target.value)}>
                 <option value="github-actions">GitHub Actions</option>
                 <option value="gitlab-ci">GitLab CI</option>
                 <option value="jenkins">Jenkins</option>
               </select>
-              <button
-                className="primary"
-                disabled={busy}
-                onClick={() =>
-                  run('Generating pipeline…', async () => {
-                    await api.ci(project.id, ciSystem, selectedFramework || project.framework);
-                    await refresh();
-                  }, 'Pipeline generated')
-                }
-              >
-                Generate pipeline
-              </button>
+              <label className="field-label">Triggers</label>
+              <div className="row" style={{ gap: 14 }}>
+                <label className="check"><input type="checkbox" checked={trigPush} onChange={(e) => setTrigPush(e.target.checked)} /> push</label>
+                <label className="check"><input type="checkbox" checked={trigPr} onChange={(e) => setTrigPr(e.target.checked)} /> pull request</label>
+                <label className="check"><input type="checkbox" checked={trigManual} onChange={(e) => setTrigManual(e.target.checked)} /> manual</label>
+              </div>
+              <label className="field-label">Schedule (cron, optional)</label>
+              <input placeholder="e.g. 0 2 * * * — nightly at 02:00" value={scheduleCron} onChange={(e) => setScheduleCron(e.target.value)} />
+              <label className="field-label">Browsers (matrix)</label>
+              <div className="row" style={{ gap: 14 }}>
+                {['chromium', 'firefox', 'webkit'].map((b) => (
+                  <label key={b} className="check">
+                    <input
+                      type="checkbox"
+                      checked={browsers.includes(b)}
+                      onChange={(e) => setBrowsers((prev) => e.target.checked ? [...prev, b] : prev.filter((x) => x !== b))}
+                    /> {b}
+                  </label>
+                ))}
+              </div>
+              <label className="field-label">Environment / approval gate</label>
+              <input placeholder="e.g. staging — enables protected environments" value={envName} onChange={(e) => setEnvName(e.target.value)} />
+              <label className="field-label">Slack webhook (failure alerts)</label>
+              <input placeholder="https://hooks.slack.com/services/…" value={slackWebhook} onChange={(e) => setSlackWebhook(e.target.value)} />
+              <label className="field-label">Email on failure (Jenkins/GitLab)</label>
+              <input placeholder="qa-team@example.com" value={notifyEmail} onChange={(e) => setNotifyEmail(e.target.value)} />
+              <div className="row" style={{ alignItems: 'flex-end' }}>
+                <button
+                  className="primary"
+                  disabled={busy}
+                  onClick={() =>
+                    run('Generating pipeline…', async () => {
+                      await api.ci(project.id, ciSystem, selectedFramework || project.framework, {
+                        slackWebhook: slackWebhook.trim() || undefined,
+                        email: notifyEmail.trim() || undefined,
+                        schedule: scheduleCron.trim() || undefined,
+                        onPush: trigPush,
+                        onPr: trigPr,
+                        manual: trigManual,
+                        browsers: browsers.length ? browsers : ['chromium'],
+                        environment: envName.trim() || undefined
+                      });
+                      await refresh();
+                    }, 'Pipeline generated')
+                  }
+                >
+                  {project.ci?.length ? '↻ Regenerate pipeline' : 'Generate pipeline'}
+                </button>
+                {(project.ci?.length ?? 0) > 0 && (
+                  <span className="muted" style={{ fontSize: 12 }}>
+                    {ciSystem} · {project.ciMeta?.at ? `generated ${new Date(project.ciMeta.at).toLocaleString()}` : ''}
+                  </span>
+                )}
+              </div>
             </div>
             {(project.ci?.length ?? 0) > 0 && (
               <div className="file-browser">
