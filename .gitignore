@@ -9,3 +9,4 @@ executor/test-results/
 executor/playwright-report/
 executor/blob-report/
 executor/tests/generated/
+frontend/tsconfig.tsbuildinfo
