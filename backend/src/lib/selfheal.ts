@@ -1,6 +1,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { complete } from './llm.js';
+import { parseJsonLenient } from './jsonfix.js';
 import type { Project, GeneratedFile } from './store.js';
 import { captureDomSnapshots, extractSpecPaths } from './domprobe.js';
 
@@ -22,64 +23,8 @@ interface RepoAnalysisLike {
 const FILES_BUDGET = 90_000;
 const SNIPPETS_BUDGET = 12_000;
 
-/**
- * Lenient JSON repair for LLM output: models frequently emit raw newlines,
- * tabs or invalid escape sequences (\p, \., \' …) inside string values, which
- * strict JSON.parse rejects. Walks the text tracking string state and escapes
- * offending characters so the result parses.
- */
-function sanitizeJsonText(text: string): string {
-  let out = '';
-  let inString = false;
-  for (let i = 0; i < text.length; i++) {
-    const ch = text[i];
-    if (!inString) {
-      out += ch;
-      if (ch === '"') inString = true;
-      continue;
-    }
-    if (ch === '\\') {
-      const next = text[i + 1];
-      if (next === '"' || next === '\\' || next === '/' || next === 'b' || next === 'f' || next === 'n' || next === 'r' || next === 't') {
-        out += ch + next;
-        i++;
-        continue;
-      }
-      if (next === 'u' && /^[0-9a-fA-F]{4}$/.test(text.slice(i + 2, i + 6))) {
-        out += text.slice(i, i + 6);
-        i += 5;
-        continue;
-      }
-      // Invalid escape — emit a literal backslash and reprocess the char.
-      out += '\\\\';
-      continue;
-    }
-    if (ch === '"') {
-      inString = false;
-      out += ch;
-      continue;
-    }
-    if (ch === '\n') { out += '\\n'; continue; }
-    if (ch === '\r') { out += '\\r'; continue; }
-    if (ch === '\t') { out += '\\t'; continue; }
-    const code = ch.charCodeAt(0);
-    if (code < 0x20) { out += `\\u${code.toString(16).padStart(4, '0')}`; continue; }
-    out += ch;
-  }
-  return out;
-}
-
 function extractJson(text: string): unknown {
-  const fenced = text.match(/```(?:json)?\s*([\s\S]*?)```/);
-  const candidate = fenced ? fenced[1] : text;
-  const start = candidate.search(/[[{]/);
-  const end = Math.max(candidate.lastIndexOf(']'), candidate.lastIndexOf('}'));
-  const slice = candidate.slice(start, end + 1);
-  try {
-    return JSON.parse(slice);
-  } catch {
-    return JSON.parse(sanitizeJsonText(slice));
-  }
+  return parseJsonLenient(text);
 }
 
 /**

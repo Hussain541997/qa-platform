@@ -1,8 +1,13 @@
 import { complete } from './llm.js';
+import { parseJsonLenient } from './jsonfix.js';
+import { captureDomSnapshots } from './domprobe.js';
 import type { Project } from './store.js';
 import type { RepoAnalysis } from './repo.js';
 import type { RecommendationInput } from './recommend.js';
 import type { GeneratedFile } from './store.js';
+import { createRequire } from 'node:module';
+
+const require = createRequire(import.meta.url);
 
 function requirePrd(project: Project): string {
   if (!project.prd) throw new Error('Upload a PRD first');
@@ -10,11 +15,7 @@ function requirePrd(project: Project): string {
 }
 
 function extractJson(text: string): unknown {
-  const fenced = text.match(/```(?:json)?\s*([\s\S]*?)```/);
-  const candidate = fenced ? fenced[1] : text;
-  const start = candidate.search(/[[{]/);
-  const end = Math.max(candidate.lastIndexOf(']'), candidate.lastIndexOf('}'));
-  return JSON.parse(candidate.slice(start, end + 1));
+  return parseJsonLenient(text);
 }
 
 async function askJson(project: Project, prompt: string, mock: () => string): Promise<unknown> {
@@ -26,6 +27,36 @@ async function askJson(project: Project, prompt: string, mock: () => string): Pr
     // Model returned prose — wrap it rather than failing the pipeline.
     return { raw: text, parseError: true };
   }
+}
+
+/* ------------------------- syntax validation ------------------------- */
+
+interface SyntaxCheck { ok: boolean; errors: string[] }
+
+let tsModule: typeof import('typescript') | null | undefined;
+function getTs(): typeof import('typescript') | null {
+  if (tsModule !== undefined) return tsModule;
+  try {
+    tsModule = require('typescript') as typeof import('typescript');
+  } catch {
+    tsModule = null;
+  }
+  return tsModule;
+}
+
+/** Syntactic check only — catches unbalanced braces, bad escapes, stray tokens. */
+function checkSyntax(file: GeneratedFile): SyntaxCheck {
+  const ts = getTs();
+  if (!ts) return { ok: true, errors: [] };
+  const result = ts.transpileModule(file.content, {
+    fileName: file.path,
+    reportDiagnostics: true,
+    compilerOptions: { module: ts.ModuleKind.ESNext, target: ts.ScriptTarget.ES2022, jsx: ts.JsxEmit.Preserve }
+  });
+  const errors = (result.diagnostics ?? [])
+    .filter((d) => d.category === ts.DiagnosticCategory.Error)
+    .map((d) => ts.flattenDiagnosticMessageText(d.messageText, ' '));
+  return { ok: errors.length === 0, errors };
 }
 
 const prdExcerpt = (p: Project) => requirePrd(p).slice(0, 12_000);
@@ -161,15 +192,60 @@ export async function generateScripts(project: Project, framework: string, repo?
     : '';
 
   const allCases = (project.testCases as { testCases?: unknown[] })?.testCases ?? [];
-  // Chunk cases so each LLM call produces a small, parseable set of files —
-  // large suites otherwise truncate the JSON response.
+
+  // Ground-truth DOM: probe the live app so locators match REAL elements.
+  const domContext = await captureDomSnapshots(project.targetUrl, ['/']).catch(() => '');
+
+  const domBlock = domContext
+    ? `\nLIVE DOM SNAPSHOT (real elements on the target app — choose locators that match these names/roles/placeholders exactly):\n${domContext}\n`
+    : '';
+
+  const locatorRules = `LOCATOR RULES (critical — most failures come from wrong locators):
+- Use the DOM snapshot above as ground truth. Inputs often have placeholder text but NO accessible name — prefer getByPlaceholder('...') or getByLabel('...') over getByRole for form fields.
+- For buttons/links prefer getByRole('button'|'link', { name: '...' }) with the EXACT visible text from the snapshot.
+- Never guess locator names — only use strings that appear in the DOM snapshot, test case steps, or PRD.
+- Add explicit waits where flows navigate or load data: await expect(locator).toBeVisible() before interacting.
+- Escape backslashes correctly inside JSON strings (regex literals like /cart\\.html/ need double backslashes in JSON).`;
+
+  /* ---- Phase A: shared support files (page objects, fixtures, helpers) ---- */
+  const casesSummary = JSON.stringify({ testCases: allCases }).slice(0, 24_000);
+  const supportPrompt = `You are a staff SDET architecting the shared test infrastructure for an automated suite.
+
+FRAMEWORK: ${framework}
+${guidance}
+${repoCtx}
+${domBlock}
+TEST CASES (all cases the suite must cover):
+${casesSummary}
+
+TASK: Generate ONLY the shared support files — NO spec/test files. This means:
+- Page objects / components (one per screen or logical area)
+- Fixtures, helpers, base page/classes, API clients as appropriate for ${framework}
+
+${locatorRules}
+
+Output ONLY a JSON array of files: [{ "path": "relative/path.ext", "content": "...file contents..." }]
+Keep code complete and runnable — no placeholders like TODO. Every export a spec might need must be defined here.`;
+
+  const supportResult = await askJson(project, supportPrompt, () => '[]');
+  const supportFiles: GeneratedFile[] = Array.isArray(supportResult)
+    ? (supportResult as GeneratedFile[]).filter(
+        (f) => f && typeof f.path === 'string' && typeof f.content === 'string' && !/\.(spec|test)\.[jt]sx?$/.test(f.path)
+      )
+    : [];
+
+  const supportManifest = supportFiles.length
+    ? `\nSHARED SUPPORT FILES (already generated — import from these EXACT paths and use ONLY the exports defined in them; do NOT redefine or rename them):\n` +
+      supportFiles.map((f) => `--- ${f.path} ---\n${f.content.slice(0, 8000)}`).join('\n\n')
+    : '';
+
+  /* ---- Phase B: spec files in parallel chunks ---- */
   const CHUNK = 15;
   const chunks: unknown[][] = [];
   for (let i = 0; i < Math.max(allCases.length, 1); i += CHUNK) {
     chunks.push(allCases.slice(i, i + CHUNK));
   }
 
-  // Run chunk generations in parallel — sequential calls can exceed HTTP timeouts.
   const results = await Promise.allSettled(
     chunks.map(async (chunk) => {
       const cases = JSON.stringify({ testCases: chunk }).slice(0, 20_000);
@@ -178,13 +254,16 @@ export async function generateScripts(project: Project, framework: string, repo?
 FRAMEWORK: ${framework}
 ${guidance}
 ${repoCtx}
-
+${domBlock}${supportManifest}
 TEST CASES (JSON subset — generate specs covering ONLY these cases):
 ${cases}
 
-Output ONLY a JSON array of files: [{ "path": "relative/path.ext", "content": "...file contents..." }]
-Include: spec files, page objects/components, fixtures/helpers as appropriate. Keep code complete and runnable — no placeholders like TODO or "...".
-CRITICAL: every spec file must import { test, expect } from '@playwright/test' and use ONLY built-in fixtures (page, context, request) — do NOT define custom fixtures or require fixture parameters that aren't built-in. If you emit page objects, specs must import them with correct relative paths.`;
+TASK: Generate ONLY spec/test files (e.g. *.spec.ts) — support files already exist, do NOT regenerate them.
+${locatorRules}
+- Every spec file must be self-contained runnable TypeScript: import { test, expect } from '@playwright/test' and import page objects/fixtures from the SHARED SUPPORT FILES above using correct relative paths.
+- Cover every test case listed — one test() per case (or grouped describe blocks per scenario).
+- Output ONLY a JSON array of files: [{ "path": "relative/path.ext", "content": "...file contents..." }]
+Keep code complete and runnable — no placeholders like TODO or "...".`;
 
       const mock = () => JSON.stringify([
         {
@@ -197,7 +276,7 @@ CRITICAL: every spec file must import { test, expect } from '@playwright/test' a
     })
   );
 
-  const files: GeneratedFile[] = [];
+  const files: GeneratedFile[] = [...supportFiles];
   const pathCounts = new Map<string, number>();
   for (const settled of results) {
     if (settled.status !== 'fulfilled') continue;
@@ -216,7 +295,7 @@ CRITICAL: every spec file must import { test, expect } from '@playwright/test' a
         const ext = m ? m[2] : '';
         files.push({ ...f, path: `${stem}.part${count + 1}${ext}` });
       } else if (!isSpec && count > 0) {
-        // Shared helpers/page objects: keep the first (richest) version only.
+        // Specs must not redefine support files — drop duplicates.
         continue;
       } else {
         files.push(f);
@@ -224,8 +303,51 @@ CRITICAL: every spec file must import { test, expect } from '@playwright/test' a
     }
   }
 
-  project.scripts = files;
-  return files;
+  /* ---- Phase C: syntax validation + LLM repair ---- */
+  const repaired = await repairSyntaxErrors(files);
+  project.scripts = repaired;
+  return repaired;
+}
+
+/**
+ * Parse-check every generated file; send syntax-broken files back to the LLM
+ * for a repair pass. Files that still don't parse are dropped — one broken
+ * file can abort an entire Playwright run.
+ */
+async function repairSyntaxErrors(files: GeneratedFile[]): Promise<GeneratedFile[]> {
+  const checked = files.map((f) => ({ file: f, check: checkSyntax(f) }));
+  const broken = checked.filter((c) => !c.check.ok);
+  if (!broken.length) return files;
+
+  const MAX_REPAIR = 8;
+  const targets = broken.slice(0, MAX_REPAIR);
+  const detail = targets
+    .map((c) => `--- ${c.file.path} ---\nERRORS:\n${c.check.errors.slice(0, 6).map((e) => `- ${e}`).join('\n')}\n\nCONTENT:\n${c.file.content.slice(0, 15_000)}`)
+    .join('\n\n');
+
+  const prompt = `You are fixing generated test files that fail to parse. Below are files with their compiler syntax errors.
+
+Return ONLY a JSON array of corrected files: [{ "path": "<same path>", "content": "<full corrected file>" }]
+Fix ONLY the syntax errors — preserve all test logic, locators and assertions. Output complete file contents.
+
+${detail}`;
+
+  try {
+    const { text, mocked } = await complete(prompt, () => '[]');
+    if (mocked) return dropUnparseable(files);
+    const parsed = parseJsonLenient(text);
+    const fixes = Array.isArray(parsed)
+      ? (parsed as GeneratedFile[]).filter((f) => f && typeof f.path === 'string' && typeof f.content === 'string')
+      : [];
+    const byPath = new Map(fixes.map((f) => [f.path, f.content]));
+    return dropUnparseable(files.map((f) => (byPath.has(f.path) ? { ...f, content: byPath.get(f.path)! } : f)));
+  } catch {
+    return dropUnparseable(files);
+  }
+}
+
+function dropUnparseable(files: GeneratedFile[]): GeneratedFile[] {
+  return files.filter((f) => checkSyntax(f).ok);
 }
 
 /* ----------------------------------- CI -------------------------------------- */
