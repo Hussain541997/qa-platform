@@ -412,7 +412,7 @@ router.post('/projects/:id/ci', (req, res) => {
   const ciSystem =
     asTrimmedString(req.body?.ciSystem, 50) ??
     project.selection?.ciSystem ??
-    (detected ? ciMap[detected.toLowerCase()] ?? 'github-actions' : 'github-actions');
+    (detected ? ciMap[detected.split(':')[0].toLowerCase()] ?? ciMap[detected.toLowerCase()] ?? 'github-actions' : 'github-actions');
   const framework = asTrimmedString(req.body?.framework, 50) ?? project.framework ?? 'Playwright';
   const opts = {
     slackWebhook: asHttpUrl(req.body?.slackWebhook) ?? undefined,

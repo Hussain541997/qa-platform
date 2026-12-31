@@ -70,6 +70,16 @@ function repoContext(project: Project): string {
   if (repo.signals?.ciSystems?.length) parts.push(`CI: ${repo.signals.ciSystems.join(', ')}`);
   if (repo.signals?.keyFiles?.length) parts.push(`key files: ${repo.signals.keyFiles.slice(0, 15).join(', ')}`);
   if (repo.signals?.languages?.length) parts.push(`languages: ${repo.signals.languages.join(', ')}`);
+  // Surface test-relevant dependencies so generated code uses the repo's
+  // actual libraries (http clients, UI frameworks, assertion libs) — not guesses.
+  const pkg = repo.packageJson as { dependencies?: Record<string, string>; devDependencies?: Record<string, string> } | undefined;
+  if (pkg) {
+    const deps = { ...(pkg.dependencies ?? {}), ...(pkg.devDependencies ?? {}) };
+    const interesting = Object.keys(deps)
+      .filter((d) => /playwright|cypress|jest|vitest|selenium|test|axios|supertest|node-fetch|react|vue|angular|svelte|testing-library|graphql|prisma|next|nuxt|express|fastify|nestjs/i.test(d))
+      .slice(0, 25);
+    if (interesting.length) parts.push(`package deps: ${interesting.join(', ')}`);
+  }
   if (!parts.length) return '';
   return `\nCODEBASE CONTEXT (analyzed repository — align terminology, flows and technical details with it):\n${parts.join('\n')}\n`;
 }
