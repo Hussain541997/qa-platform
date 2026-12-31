@@ -462,6 +462,29 @@ router.get('/projects/:id/download', (req, res) => {
   res.send(zip);
 });
 
+router.get('/projects/:id/artifact', (req, res) => {
+  const project = projectOr404(req, res);
+  if (!project) return;
+  const name = asTrimmedString(req.query.name, 500);
+  if (!name) {
+    badRequest(res, 'name query param required');
+    return;
+  }
+  const base = path.resolve(process.cwd(), 'data', 'artifacts', project.id);
+  const file = path.resolve(base, name);
+  if (file !== base && !file.startsWith(base + path.sep)) {
+    badRequest(res, 'invalid artifact path');
+    return;
+  }
+  const ext = path.extname(file).toLowerCase();
+  const types: Record<string, string> = {
+    '.zip': 'application/zip', '.webm': 'video/webm', '.mp4': 'video/mp4',
+    '.png': 'image/png', '.jpg': 'image/jpeg', '.jpeg': 'image/jpeg'
+  };
+  res.type(types[ext] ?? 'application/octet-stream');
+  res.sendFile(file, (err) => { if (err && !res.headersSent) notFound(res, 'Artifact not found'); });
+});
+
 router.post(
   '/projects/:id/execute',
   asyncHandler(async (req, res) => {

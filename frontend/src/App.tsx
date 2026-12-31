@@ -1166,6 +1166,36 @@ export default function App() {
                     </tbody>
                   </table>
                 )}
+                {(project.execution.artifacts?.length ?? 0) > 0 && (
+                  <div className="artifacts">
+                    <h3>Traces &amp; recordings</h3>
+                    <p className="muted" style={{ fontSize: 12, marginTop: -6 }}>
+                      Videos play inline. Trace files open in the Playwright Trace Viewer — download and run{' '}
+                      <code>npx playwright show-trace &lt;file&gt;.zip</code>
+                    </p>
+                    <div className="artifact-grid">
+                      {project.execution.artifacts!.map((a) => (
+                        <div key={a.name} className="artifact-card">
+                          <div className="artifact-label">
+                            <span className={`badge kind-${a.kind}`}>{a.kind}</span>
+                            <span className="muted">{a.label}</span>
+                          </div>
+                          {a.kind === 'video' ? (
+                            <video controls preload="metadata" src={api.artifactUrl(project.id, a.name)} />
+                          ) : a.kind === 'screenshot' ? (
+                            <a href={api.artifactUrl(project.id, a.name)} target="_blank" rel="noreferrer">
+                              <img src={api.artifactUrl(project.id, a.name)} alt={a.label} />
+                            </a>
+                          ) : (
+                            <a className="artifact-trace" href={api.artifactUrl(project.id, a.name)} download>
+                              ⬇ {a.name.split('/').pop()}
+                            </a>
+                          )}
+                        </div>
+                      ))}
+                    </div>
+                  </div>
+                )}
                 {(project.execution.failures?.length ?? 0) > 0 && (
                   <>
                     <button

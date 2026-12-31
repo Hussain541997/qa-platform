@@ -17,6 +17,8 @@ export interface ExecutionResult {
   reason?: string;
   stats?: { expected: number; unexpected: number; flaky: number; skipped: number; durationMs: number };
   failures?: Array<{ title: string; file?: string; error?: string }>;
+  /** Playwright artifacts retained for failed tests (traces/videos/screenshots). */
+  artifacts?: Array<{ name: string; kind: 'trace' | 'video' | 'screenshot'; label: string }>;
   filesWritten?: number;
   filesSkipped?: number;
   durationMs?: number;

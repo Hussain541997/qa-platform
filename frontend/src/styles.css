@@ -602,3 +602,27 @@ tbody tr:hover { background: rgba(24,32,52,0.5); }
 }
 .check { display: inline-flex; align-items: center; gap: 6px; font-size: 13px; color: var(--text); cursor: pointer; }
 .check input { accent-color: var(--accent); }
+
+/* execution artifacts: traces, videos, screenshots */
+.artifacts { margin-top: 22px; }
+.artifact-grid {
+  display: grid; grid-template-columns: repeat(auto-fill, minmax(300px, 1fr));
+  gap: 14px; margin-top: 10px;
+}
+.artifact-card {
+  background: var(--panel); border: 1px solid var(--border);
+  border-radius: var(--radius-sm); padding: 10px; overflow: hidden;
+}
+.artifact-label { display: flex; align-items: center; gap: 8px; margin-bottom: 8px; font-size: 12px; }
+.artifact-card video, .artifact-card img {
+  width: 100%; border-radius: 6px; background: #000; display: block;
+}
+.artifact-trace {
+  display: block; padding: 14px; text-align: center; font-size: 13px;
+  color: var(--accent); text-decoration: none;
+  border: 1px dashed var(--border); border-radius: 6px;
+}
+.artifact-trace:hover { border-color: var(--accent); background: var(--panel-2); }
+.badge.kind-trace { background: rgba(107,155,255,0.15); color: #8ab4ff; }
+.badge.kind-video { background: rgba(52,211,153,0.15); color: #6ee7b7; }
+.badge.kind-screenshot { background: rgba(245,158,11,0.15); color: #fbbf24; }

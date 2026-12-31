@@ -39,6 +39,7 @@ export interface ExecutionResult {
   reason?: string;
   stats?: { expected: number; unexpected: number; flaky: number; skipped: number; durationMs: number };
   failures?: Array<{ title: string; file?: string; error?: string }>;
+  artifacts?: Array<{ name: string; kind: 'trace' | 'video' | 'screenshot'; label: string }>;
   filesWritten?: number;
   filesSkipped?: number;
   durationMs?: number;
@@ -139,6 +140,8 @@ export const api = {
   reportUrl: (id: string, format?: string) =>
     `/api/projects/${id}/report${format ? `?format=${format}` : ''}`,
   downloadUrl: (id: string) => `/api/projects/${id}/download`,
+  artifactUrl: (id: string, name: string) =>
+    `/api/projects/${id}/artifact?name=${encodeURIComponent(name)}`,
   ci: (id: string, ciSystem?: string, framework?: string, opts?: {
     slackWebhook?: string; email?: string; schedule?: string;
     onPush?: boolean; onPr?: boolean; manual?: boolean;

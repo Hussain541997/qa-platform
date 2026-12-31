@@ -12,6 +12,38 @@ interface PwJsonReport {
   stats?: { expected?: number; unexpected?: number; flaky?: number; skipped?: number; duration?: number };
   suites?: PwSuite[];
 }
+
+/** Copy Playwright artifacts (traces, videos, screenshots) into backend data for serving. */
+async function collectArtifacts(projectId: string): Promise<ExecutionResult['artifacts']> {
+  const src = path.join(config.execRepoPath, 'test-results');
+  const dest = path.resolve(process.cwd(), 'data', 'artifacts', projectId);
+  await fs.rm(dest, { recursive: true, force: true });
+  const exists = await fs.stat(src).then(() => true).catch(() => false);
+  if (!exists) return [];
+  await fs.cp(src, dest, { recursive: true });
+
+  const out: NonNullable<ExecutionResult['artifacts']> = [];
+  const walk = async (dir: string): Promise<void> => {
+    for (const e of await fs.readdir(dir, { withFileTypes: true })) {
+      const p = path.join(dir, e.name);
+      if (e.isDirectory()) { await walk(p); continue; }
+      const ext = path.extname(e.name).toLowerCase();
+      const kind = ext === '.zip' ? 'trace' as const
+        : ['.webm', '.mp4'].includes(ext) ? 'video' as const
+        : ['.png', '.jpg', '.jpeg'].includes(ext) ? 'screenshot' as const
+        : null;
+      if (kind) {
+        out.push({
+          name: path.relative(dest, p).replace(/\\/g, '/'),
+          kind,
+          label: path.basename(path.dirname(p))
+        });
+      }
+    }
+  };
+  await walk(dest);
+  return out;
+}
 interface PwSuite {
   title?: string;
   file?: string;
@@ -109,10 +141,16 @@ export async function executeProject(project: Project): Promise<ExecutionResult>
   const env = { ...process.env };
   if (project.targetUrl) env.BASE_URL = project.targetUrl;
 
+  // Clear previous artifacts so stale traces/videos don't leak into this run.
+  await fs.rm(path.join(config.execRepoPath, 'test-results'), { recursive: true, force: true }).catch(() => {});
+
   const runOnce = () =>
     execFileAsync(
       process.execPath,
-      [cliPath as string, 'test', relStage, '--project=chromium', '--reporter=json'],
+      [
+        cliPath as string, 'test', relStage, '--project=chromium',
+        '--reporter=json'
+      ],
       { cwd: config.execRepoPath, env, timeout: config.execTimeoutMs, maxBuffer: 64 * 1024 * 1024 }
     );
 
@@ -147,10 +185,15 @@ export async function executeProject(project: Project): Promise<ExecutionResult>
   const looksLikeMissingBrowser = (text: string) =>
     /Executable doesn't exist|browserType\.launch|Please run .*install/i.test(text);
 
+  const finalize = async (result: ExecutionResult): Promise<ExecutionResult> => {
+    result.artifacts = await collectArtifacts(project.id).catch(() => []);
+    return result;
+  };
+
   try {
     const { stdout } = await runOnce();
     const result = parseReport(stdout);
-    if (result) return result;
+    if (result) return finalize(result);
     return {
       supported: true,
       framework,
@@ -163,7 +206,7 @@ export async function executeProject(project: Project): Promise<ExecutionResult>
   } catch (error) {
     const execErr = error as { stdout?: string; stderr?: string; message?: string };
     const parsed = parseReport(execErr.stdout);
-    if (parsed) return parsed;
+    if (parsed) return finalize(parsed);
 
     // Playwright exits non-zero when tests fail (report already handled above).
     // If the browser binary is missing, install chromium once and retry.
@@ -177,11 +220,11 @@ export async function executeProject(project: Project): Promise<ExecutionResult>
         });
         const retry = await runOnce();
         const retried = parseReport(retry.stdout);
-        if (retried) return retried;
+        if (retried) return finalize(retried);
       } catch (retryError) {
         const retryErr = retryError as { stdout?: string; message?: string };
         const retried = parseReport(retryErr.stdout);
-        if (retried) return retried;
+        if (retried) return finalize(retried);
         return {
           supported: true,
           framework,
