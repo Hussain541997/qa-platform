@@ -196,10 +196,12 @@ export async function generateTestCases(project: Project): Promise<unknown> {
   const promptFor = (storiesJson: string) => `You are a QA test designer. Given these user stories, produce test scenarios and detailed test cases.
 
 Apply these techniques systematically per story:
-- Happy path
-- Negative / validation errors
-- Boundary values
+- Equivalence partitioning (valid/invalid input classes)
+- Boundary value analysis (min-1, min, max, max+1, empty)
+- Decision tables for multi-condition rules
 - State transitions where relevant
+- Negative / validation errors
+- Happy path
 
 Return ONLY JSON:
 {
@@ -415,6 +417,7 @@ TASK: Generate ONLY spec/test files (e.g. *.spec.ts) — support files already e
 ${locatorRules}
 - Every spec file must be self-contained runnable TypeScript: import { test, expect } from '@playwright/test' and import page objects/fixtures from the SHARED SUPPORT FILES above using correct relative paths.
 - Cover every test case listed — one test() per case (or grouped describe blocks per scenario).
+- CRITICAL: prefix every test title with its case ID in brackets, e.g. test('[TC-001] Login with valid credentials', ...). This ID links execution results back to the test case for traceability.
 - Output ONLY a JSON array of files: [{ "path": "relative/path.ext", "content": "...file contents..." }]
 Keep code complete and runnable — no placeholders like TODO or "...".`;
 
@@ -425,7 +428,13 @@ Keep code complete and runnable — no placeholders like TODO or "...".`;
         }
       ]);
 
-      return askJson(project, prompt, mock);
+      // One retry when the model returns nothing usable — empty chunks used
+      // to silently drop their cases from the suite.
+      for (let attempt = 0; attempt < 2; attempt++) {
+        const out = await askJson(project, prompt, mock);
+        if (Array.isArray(out) && out.length) return out as GeneratedFile[];
+      }
+      return [] as GeneratedFile[];
     })
   );
 
@@ -452,6 +461,45 @@ Keep code complete and runnable — no placeholders like TODO or "...".`;
         continue;
       } else {
         files.push(f);
+      }
+    }
+  }
+
+  /* ---- Coverage repair: specs must reference every case ID ([TC-xxx]).
+     Cases the model skipped get one dedicated generation pass. ---- */
+  const caseIds = allCases
+    .map((c) => (c as { id?: string }).id)
+    .filter((id): id is string => !!id && /^TC-\d+$/i.test(id));
+  if (caseIds.length) {
+    const specText = files.filter((f) => /\.(spec|test)\.[jt]sx?$/.test(f.path)).map((f) => f.content).join('\n');
+    const covered = new Set((specText.match(/TC-\d{3,}/gi) ?? []).map((s) => s.toUpperCase()));
+    const missing = caseIds.filter((id) => !covered.has(id.toUpperCase()));
+    if (missing.length && missing.length <= 30) {
+      const missingCases = allCases.filter((c) => missing.includes(String((c as { id?: string }).id)));
+      const repairPrompt = `You are a staff SDET. Generate spec/test files covering the test cases below that were missed by a previous generation pass.
+
+FRAMEWORK: ${framework}
+${guidance}
+${optionsBlock}
+${repoCtx}
+${domBlock}${supportManifest}
+MISSED TEST CASES (generate specs for ONLY these):
+${JSON.stringify({ testCases: missingCases }).slice(0, 20_000)}
+
+TASK: Output ONLY a JSON array of spec files: [{ "path": "relative/path.ext", "content": "..." }]
+${locatorRules}
+- Prefix every test title with its case ID in brackets: test('[TC-001] ...', ...)
+- Import page objects/fixtures from the SHARED SUPPORT FILES using correct relative paths — do NOT redefine them.
+- Complete runnable code, no placeholders.`;
+      const repaired = await askJson(project, repairPrompt, () => '[]');
+      if (Array.isArray(repaired)) {
+        for (const f of repaired as GeneratedFile[]) {
+          if (f && typeof f.path === 'string' && typeof f.content === 'string' && /\.(spec|test)\.[jt]sx?$/.test(f.path)) {
+            const count = pathCounts.get(f.path) ?? 0;
+            pathCounts.set(f.path, count + 1);
+            files.push(count > 0 ? { ...f, path: f.path.replace(/(\.[^.]+)$/, `.repair${count + 1}$1`) } : f);
+          }
+        }
       }
     }
   }
@@ -559,7 +607,7 @@ function stackFor(framework: string): CiStack {
 const STACK_GH: Record<CiStack, { setup: string; test: string }> = {
   'node-playwright': {
     setup: `      - uses: actions/setup-node@v4\n        with:\n          node-version: 20\n          cache: npm\n      - run: npm ci\n      - run: npx playwright install --with-deps \${{ matrix.browser || 'chromium' }}`,
-    test: 'npx playwright test'
+    test: 'npx playwright test --reporter=html'
   },
   'node-cypress': {
     setup: `      - uses: actions/setup-node@v4\n        with:\n          node-version: 20\n          cache: npm\n      - run: npm ci\n      - run: npx cypress install`,
@@ -583,14 +631,14 @@ const STACK_GL_IMAGE: Record<CiStack, string> = {
 };
 
 const STACK_GL_SCRIPT: Record<CiStack, string> = {
-  'node-playwright': '    - npm ci\n    - npx playwright test',
+  'node-playwright': '    - npm ci\n    - PLAYWRIGHT_JUNIT_OUTPUT_NAME=reports/junit.xml npx playwright test --reporter=junit,html',
   'node-cypress': '    - npm ci\n    - npx cypress run',
   'python-pytest': '    - pip install pytest requests httpx\n    - pytest --junitxml=reports/junit.xml',
   'jvm-maven': '    - mvn -B verify'
 };
 
 const STACK_JENKINS: Record<CiStack, string> = {
-  'node-playwright': "        sh 'npm ci'\n        sh 'npx playwright install --with-deps chromium'\n        sh 'npx playwright test'",
+  'node-playwright': "        sh 'npm ci'\n        sh 'npx playwright install --with-deps chromium'\n        sh 'PLAYWRIGHT_JUNIT_OUTPUT_NAME=reports/junit.xml npx playwright test --reporter=junit,html'",
   'node-cypress': "        sh 'npm ci'\n        sh 'npx cypress install'\n        sh 'npx cypress run'",
   'python-pytest': "        sh 'pip install pytest requests httpx'\n        sh 'pytest --junitxml=reports/junit.xml'",
   'jvm-maven': "        sh 'mvn -B verify'"
@@ -604,19 +652,19 @@ export function generateCi(project: Project, ciSystem: string, framework: string
   const matrixYaml = useMatrix
     ? `    strategy:\n      fail-fast: false\n      matrix:\n        browser: [${browsers.join(', ')}]\n`
     : '';
-  const pwTest = useMatrix ? 'npx playwright test --project=${{ matrix.browser }}' : STACK_GH[stack].test;
+  const pwTest = useMatrix ? 'npx playwright test --project=${{ matrix.browser }} --reporter=html' : STACK_GH[stack].test;
   const testCmd = stack === 'node-playwright' ? pwTest : STACK_GH[stack].test;
   const envLine = opts.environment ? `    environment: ${opts.environment}\n` : '';
-  const artifactPaths = stack === 'node-cypress' ? ['cypress/results/']
-    : stack === 'python-pytest' ? ['reports/']
+  const artifactPaths = stack === 'node-cypress' ? ['cypress/results/', 'cypress/videos/', 'cypress/screenshots/']
+    : stack === 'python-pytest' ? ['reports/', 'allure-results/']
     : stack === 'jvm-maven' ? ['target/surefire-reports/']
-    : ['playwright-report/'];
+    : ['playwright-report/', 'test-results/', 'allure-results/'];
   const files: GeneratedFile[] = [];
 
   if (ciSystem === 'github-actions' || ciSystem === 'GitHub Actions') {
     files.push({
       path: '.github/workflows/qa-tests.yml',
-      content: `name: QA Tests\n\non:\n${ghTriggers(opts)}\njobs:\n  test:\n    runs-on: ubuntu-latest\n${envLine}${matrixYaml}    steps:\n      - uses: actions/checkout@v4\n${STACK_GH[stack].setup}\n      - run: ${testCmd}\n      - uses: actions/upload-artifact@v4\n        if: always()\n        with:\n          name: qa-report-${name}\n          path: |\n${artifactPaths.map((p) => `            ${p}\n`).join('')}${slackStep(name, opts.slackWebhook ?? '', 'github')}`
+      content: `name: QA Tests\n\non:\n${ghTriggers(opts)}\njobs:\n  test:\n    runs-on: ubuntu-latest\n${envLine}${matrixYaml}    steps:\n      - uses: actions/checkout@v4\n${STACK_GH[stack].setup}\n      - run: ${testCmd}\n      - uses: actions/upload-artifact@v4\n        if: always()\n        with:\n          if-no-files-found: ignore\n          name: qa-report-${name}\n          path: |\n${artifactPaths.map((p) => `            ${p}\n`).join('')}${slackStep(name, opts.slackWebhook ?? '', 'github')}`
     });
   } else if (ciSystem === 'gitlab-ci' || ciSystem === 'GitLab CI') {
     const rules = [
@@ -630,7 +678,7 @@ export function generateCi(project: Project, ciSystem: string, framework: string
       : '';
     files.push({
       path: '.gitlab-ci.yml',
-      content: `stages: [test]\n\nqa-tests:\n  stage: test\n  image: ${STACK_GL_IMAGE[stack]}\n  rules:\n${rules || '    - when: on_success'}\n  script:\n${STACK_GL_SCRIPT[stack]}\n  artifacts:\n    when: always\n    paths: [${artifactPaths.join(', ')}]\n${notify}`
+      content: `stages: [test]\n\nqa-tests:\n  stage: test\n  image: ${STACK_GL_IMAGE[stack]}\n  rules:\n${rules || '    - when: on_success'}\n  script:\n${STACK_GL_SCRIPT[stack]}\n  artifacts:\n    when: always\n    paths: [${artifactPaths.join(', ')}]\n    reports:\n      junit: reports/junit.xml\n${notify}`
     });
   } else {
     const notifyBlock = opts.slackWebhook
@@ -640,7 +688,7 @@ export function generateCi(project: Project, ciSystem: string, framework: string
         : '';
     files.push({
       path: 'Jenkinsfile',
-      content: `pipeline {\n  agent any\n${opts.environment ? `  environment {\n    name '${opts.environment}'\n  }\n` : ''}  stages {\n    stage('Test') {\n      steps {\n${STACK_JENKINS[stack]}\n      }\n    }\n  }\n  post {\n    failure {\n${notifyBlock ? `      ${notifyBlock}\n` : ''}    }\n    always { archiveArtifacts artifacts: '${artifactPaths.join(',')}' }\n  }\n}\n`
+      content: `pipeline {\n  agent any\n${opts.environment ? `  environment {\n    name '${opts.environment}'\n  }\n` : ''}  stages {\n    stage('Test') {\n      steps {\n${STACK_JENKINS[stack]}\n      }\n    }\n  }\n  post {\n    failure {\n${notifyBlock ? `      ${notifyBlock}\n` : ''}    }\n    always { archiveArtifacts artifacts: '${artifactPaths.join(',')}'${['node-playwright', 'python-pytest'].includes(stack) ? "\n      junit 'reports/junit.xml'" : ''} }\n  }\n}\n`
     });
   }
   project.ci = files;

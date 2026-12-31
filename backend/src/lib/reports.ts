@@ -20,6 +20,12 @@ function csvCell(s: unknown): string {
   return /[",\n]/.test(v) ? `"${v.replace(/"/g, '""')}"` : v;
 }
 
+/** Extract a generated case ID (TC-001) embedded in a test title like "[TC-001] ...". */
+export function caseIdOf(s?: string): string | undefined {
+  const m = s?.match(/\bTC-?(\d{1,4})\b/i);
+  return m ? `TC-${m[1].padStart(3, '0')}` : undefined;
+}
+
 /** Machine-readable JSON report: full pipeline + execution + traceability. */
 export function reportJson(project: Project): string {
   const stories = storiesOf(project);
@@ -78,13 +84,20 @@ ${Array.from({ length: Math.max(passed, 0) }, (_, i) => `    <testcase classname
 export function reportCsv(project: Project): string {
   const cases = casesOf(project);
   const failures = new Set((project.execution?.failures ?? []).map((f) => f.title));
+  // Prefer per-test results mapped by embedded case ID ([TC-001] in titles).
+  const byCaseId = new Map<string, string>();
+  for (const t of project.execution?.tests ?? []) {
+    const cid = caseIdOf(t.title);
+    if (cid) byCaseId.set(cid, t.status);
+  }
   const rows = [
     ['id', 'title', 'storyId', 'priority', 'type', 'status', 'steps', 'expectedResults'].join(',')
   ];
   for (const c of cases) {
-    const status = !project.execution ? 'not-run'
+    const mapped = c.id ? byCaseId.get(c.id) : undefined;
+    const status = mapped ?? (!project.execution ? 'not-run'
       : failures.has(c.title ?? '') ? 'failed'
-      : project.execution.stats ? 'passed' : 'unknown';
+      : project.execution.stats ? 'passed' : 'unknown');
     rows.push([
       c.id, c.title, c.storyId, c.priority, c.type, status,
       (c.steps ?? []).join(' | '), (c.expectedResults ?? []).join(' | ')
@@ -216,7 +229,9 @@ export function allureResults(project: Project): AllureOutput {
       { name: 'subSuite', value: project.appName ?? project.id },
       { name: 'host', value: 'local' },
       { name: 'thread', value: 'main' },
-      { name: 'framework', value: project.framework ?? 'unknown' }
+      { name: 'framework', value: project.framework ?? 'unknown' },
+      // Tag carries the test-case ID when the spec title embeds it ([TC-001]).
+      ...(caseIdOf(t.title) ? [{ name: 'tag', value: `case:${caseIdOf(t.title)}` }] : [])
     ];
 
     // Best-effort match a failure screenshot artifact to this test.
