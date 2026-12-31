@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
-import { api, type Project, type ProjectSummary } from './api';
+import { api, type Project, type ProjectSummary, type ToolSettings } from './api';
 
 const STEPS = ['Start', 'PRD', 'Stories', 'Test Cases', 'Framework', 'Scripts', 'CI/CD', 'Execute', 'Report'];
 
@@ -45,6 +45,11 @@ export default function App() {
   const [provider, setProvider] = useState('anthropic');
   const [customBase, setCustomBase] = useState('');
   const [customModel, setCustomModel] = useState('');
+  const [toolsOpen, setToolsOpen] = useState(false);
+  const [toolCreds, setToolCreds] = useState<ToolSettings>({});
+  const [importProvider, setImportProvider] = useState('jira');
+  const [importQuery, setImportQuery] = useState('');
+  const [importRepo, setImportRepo] = useState('');
 
   // wizard state
   const [appName, setAppName] = useState('');
@@ -83,7 +88,7 @@ export default function App() {
 
   useEffect(() => {
     api.health().then((h) => setLlm(h.llm)).catch(() => setLlm('backend offline'));
-    api.getSettings().then((s) => { setKeySet(s[s.provider === 'openai' ? 'openaiKeySet' : 'anthropicKeySet']); setProvider(s.provider); }).catch(() => {});
+    api.getSettings().then((s) => { setKeySet(s[s.provider === 'openai' ? 'openaiKeySet' : 'anthropicKeySet']); setProvider(s.provider); setToolCreds(s.tools ?? {}); }).catch(() => {});
     loadProjects();
   }, [loadProjects]);
 
@@ -304,6 +309,51 @@ export default function App() {
 
         {toasts.map((t) => <div key={t.id} className={`toast ${t.kind}`}>{t.message}</div>)}
         {busy && <div className="busy-overlay"><div className="spinner" />{busyLabel}</div>}
+
+        <div className="tools-panel">
+          <button className="tools-toggle" onClick={() => setToolsOpen((o) => !o)}>
+            🔌 Management tool credentials {toolsOpen ? '▾' : '▸'}
+            <span className="muted" style={{ fontWeight: 400, marginLeft: 8 }}>Jira · Azure DevOps · Linear · GitHub — for story import</span>
+          </button>
+          {toolsOpen && (
+            <div className="tools-grid">
+              <label className="field-label">Jira — site URL</label>
+              <input placeholder="https://yourco.atlassian.net" value={toolCreds.jiraBaseUrl ?? ''} onChange={(e) => setToolCreds({ ...toolCreds, jiraBaseUrl: e.target.value })} />
+              <label className="field-label">Jira — email</label>
+              <input placeholder="you@company.com" value={toolCreds.jiraEmail ?? ''} onChange={(e) => setToolCreds({ ...toolCreds, jiraEmail: e.target.value })} />
+              <label className="field-label">Jira — API token</label>
+              <input type="password" placeholder={toolCreds.jiraToken === '•••set•••' ? 'Token saved' : 'Paste token…'} value={toolCreds.jiraToken === '•••set•••' ? '' : (toolCreds.jiraToken ?? '')} onChange={(e) => setToolCreds({ ...toolCreds, jiraToken: e.target.value })} />
+              <label className="field-label">ADO — org URL</label>
+              <input placeholder="https://dev.azure.com/yourorg" value={toolCreds.adoOrg ?? ''} onChange={(e) => setToolCreds({ ...toolCreds, adoOrg: e.target.value })} />
+              <label className="field-label">ADO — project</label>
+              <input placeholder="Project name" value={toolCreds.adoProject ?? ''} onChange={(e) => setToolCreds({ ...toolCreds, adoProject: e.target.value })} />
+              <label className="field-label">ADO — PAT</label>
+              <input type="password" placeholder={toolCreds.adoPat === '•••set•••' ? 'PAT saved' : 'Paste PAT…'} value={toolCreds.adoPat === '•••set•••' ? '' : (toolCreds.adoPat ?? '')} onChange={(e) => setToolCreds({ ...toolCreds, adoPat: e.target.value })} />
+              <label className="field-label">Linear — API key</label>
+              <input type="password" placeholder={toolCreds.linearKey === '•••set•••' ? 'Key saved' : 'lin_api_…'} value={toolCreds.linearKey === '•••set•••' ? '' : (toolCreds.linearKey ?? '')} onChange={(e) => setToolCreds({ ...toolCreds, linearKey: e.target.value })} />
+              <label className="field-label">GitHub — token (optional)</label>
+              <input type="password" placeholder={toolCreds.githubToken === '•••set•••' ? 'Token saved — GITHUB_TOKEN env also works' : 'ghp_… (falls back to GITHUB_TOKEN env)'} value={toolCreds.githubToken === '•••set•••' ? '' : (toolCreds.githubToken ?? '')} onChange={(e) => setToolCreds({ ...toolCreds, githubToken: e.target.value })} />
+              <div className="row" style={{ gridColumn: '1 / -1' }}>
+                <button
+                  className="primary"
+                  disabled={busy}
+                  onClick={() =>
+                    run('Saving tool credentials…', async () => {
+                      // Server treats '•••set•••' as keep, '' as clear, values as set.
+                      await api.saveTools(toolCreds);
+                      const s = await api.getSettings();
+                      setToolCreds(s.tools ?? {});
+                      toast('Tool credentials saved');
+                    })
+                  }
+                >
+                  Save credentials
+                </button>
+                <span className="muted" style={{ fontSize: 12 }}>Secrets are stored locally in data/settings.json and masked in the UI.</span>
+              </div>
+            </div>
+          )}
+        </div>
 
         {projects.length > 0 && (
           <input
@@ -564,7 +614,53 @@ export default function App() {
         {step === 2 && project && (
           <section>
             <h2>User stories</h2>
-            <p className="muted">Extracted from the PRD with acceptance criteria and priorities.</p>
+            <p className="muted">Extracted from the PRD with acceptance criteria and priorities — or import existing tickets from your management tool.</p>
+
+            <div className="card import-card">
+              <h3 style={{ marginTop: 0 }}>Import from management tool</h3>
+              <div className="row" style={{ flexWrap: 'wrap' }}>
+                <select value={importProvider} onChange={(e) => setImportProvider(e.target.value)} aria-label="Import provider">
+                  <option value="jira">Jira</option>
+                  <option value="ado">Azure DevOps</option>
+                  <option value="linear">Linear</option>
+                  <option value="github">GitHub Issues</option>
+                </select>
+                {importProvider === 'github' ? (
+                  <input placeholder="owner/repo (e.g. org/repo)" value={importRepo} onChange={(e) => setImportRepo(e.target.value)} style={{ width: 220 }} />
+                ) : (
+                  <input
+                    placeholder={
+                      importProvider === 'jira' ? 'JQL — e.g. project = QA AND status = "To Do"'
+                      : importProvider === 'ado' ? 'WIQL — optional, defaults to recent work items'
+                      : 'Linear filter — optional, e.g. team.name eq \"Engineering\"'
+                    }
+                    value={importQuery}
+                    onChange={(e) => setImportQuery(e.target.value)}
+                    style={{ flex: 1, minWidth: 220 }}
+                  />
+                )}
+                <button
+                  className="ghost"
+                  disabled={busy || (importProvider === 'github' && !importRepo.trim())}
+                  onClick={() =>
+                    run(`Importing from ${importProvider}…`, async () => {
+                      const res = await api.importStories(project.id, {
+                        provider: importProvider,
+                        query: importQuery.trim() || undefined,
+                        repo: importRepo.trim() || undefined
+                      });
+                      await refresh();
+                      toast(`Imported ${res.count} stories from ${importProvider}`);
+                    })
+                  }
+                >
+                  Import stories
+                </button>
+              </div>
+              <p className="muted" style={{ fontSize: 12, marginBottom: 0 }}>
+                Credentials are configured on the home screen under “Management tool credentials”.
+              </p>
+            </div>
             {stories.length === 0 ? (
               <button
                 className="primary"

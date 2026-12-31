@@ -22,7 +22,8 @@ import { executeProject } from './lib/execute.js';
 import { healFailures } from './lib/selfheal.js';
 import { reportJson, reportJunit, reportCsv, reportMarkdown } from './lib/reports.js';
 import { buildZip } from './lib/zip.js';
-import { activeProvider, providerKeySet, saveSettings } from './lib/settings.js';
+import { activeProvider, providerKeySet, readSettings, saveSettings } from './lib/settings.js';
+import { importStories, PROVIDERS, type StoryProvider, type ToolCredentials } from './lib/integrations.js';
 import { resetClient } from './lib/llm.js';
 import { config } from './config.js';
 import {
@@ -66,17 +67,27 @@ router.post(
   })
 );
 
+const TOOL_SECRET_KEYS = new Set(['jiraToken', 'adoPat', 'linearKey', 'githubToken']);
+
 router.get('/settings', (_req, res) => {
+  const tools = readSettings().tools ?? {};
+  // Mask secrets — the UI only needs to know whether each is configured.
+  const maskedTools = Object.fromEntries(
+    Object.entries(tools).map(([k, v]) => [k, TOOL_SECRET_KEYS.has(k) ? (v ? '•••set•••' : '') : v])
+  );
   res.json({
     provider: activeProvider(),
     anthropicKeySet: providerKeySet('anthropic'),
-    openaiKeySet: providerKeySet('openai')
+    openaiKeySet: providerKeySet('openai'),
+    providers: PROVIDERS,
+    tools: maskedTools
   });
 });
 
 router.post('/settings', (req, res) => {
-  const provider = ['openai', 'custom', 'gemini'].includes(req.body?.provider) ? req.body.provider : 'anthropic';
-  const patch: Record<string, string> = { llmProvider: provider };
+  const provider = ['anthropic', 'openai', 'custom', 'gemini'].includes(req.body?.provider) ? req.body.provider : undefined;
+  const patch: Record<string, unknown> = {};
+  if (provider) patch.llmProvider = provider;
   const key = asTrimmedString(req.body?.apiKey, 500);
   const baseUrl = asHttpUrl(req.body?.baseUrl);
   const model = asTrimmedString(req.body?.model, 100);
@@ -87,12 +98,26 @@ router.post('/settings', (req, res) => {
     if (baseUrl) patch.customBaseUrl = baseUrl;
     if (model) patch.customModel = model;
     if (key) patch.customApiKey = key;
-  } else if (key) {
+  } else if (key && provider) {
     patch[provider === 'openai' ? 'openaiApiKey' : 'anthropicApiKey'] = key;
   }
-  saveSettings(patch);
+  if (req.body?.tools && typeof req.body.tools === 'object') {
+    const current = readSettings().tools ?? {};
+    const incoming = req.body.tools as Record<string, unknown>;
+    const merged: Record<string, string> = { ...current } as Record<string, string>;
+    for (const [k, v] of Object.entries(incoming)) {
+      const s = asTrimmedString(v, 500);
+      // '•••set•••' means "keep existing" — never overwrite a secret with the mask.
+      if (s === '•••set•••') continue;
+      if (s !== undefined) merged[k] = s;
+      else if (incoming[k] === '' || incoming[k] === null) delete merged[k];
+    }
+    patch.tools = merged;
+  }
+  saveSettings(patch as Parameters<typeof saveSettings>[0]);
   resetClient();
-  res.json({ ok: true, provider, keySet: providerKeySet(provider) });
+  const active = provider ?? activeProvider();
+  res.json({ ok: true, provider: active, keySet: providerKeySet(active) });
 });
 
 router.get('/projects', (_req, res) => {
@@ -171,6 +196,33 @@ router.post(
       }
       save(project);
       res.json({ ok: true, charCount: project.prd.charCount });
+    } catch (error) {
+      res.status(422).json({ error: error instanceof Error ? error.message : String(error) });
+    }
+  })
+);
+
+router.post(
+  '/projects/:id/import-stories',
+  asyncHandler(async (req, res) => {
+    const project = projectOr404(req, res);
+    if (!project) return;
+    const provider = asTrimmedString(req.body?.provider, 20) as StoryProvider | undefined;
+    if (!provider || !PROVIDERS.includes(provider)) {
+      badRequest(res, `provider must be one of: ${PROVIDERS.join(', ')}`);
+      return;
+    }
+    try {
+      const creds = req.body?.credentials && typeof req.body.credentials === 'object'
+        ? (req.body.credentials as ToolCredentials)
+        : undefined;
+      const stories = await importStories(provider, {
+        query: asTrimmedString(req.body?.query, 2000),
+        repo: asTrimmedString(req.body?.repo, 300)
+      }, creds);
+      project.stories = stories;
+      save(project);
+      res.json({ count: stories.length, stories });
     } catch (error) {
       res.status(422).json({ error: error instanceof Error ? error.message : String(error) });
     }

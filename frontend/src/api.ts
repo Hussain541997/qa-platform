@@ -85,11 +85,20 @@ export interface ProjectSummary {
   pullRequest?: string;
 }
 
+export interface ToolSettings {
+  jiraBaseUrl?: string; jiraEmail?: string; jiraToken?: string;
+  adoOrg?: string; adoProject?: string; adoPat?: string;
+  linearKey?: string; githubToken?: string;
+  [k: string]: string | undefined;
+}
+
 export const api = {
   getSettings: () =>
-    req<{ provider: string; anthropicKeySet: boolean; openaiKeySet: boolean }>('/settings'),
+    req<{ provider: string; anthropicKeySet: boolean; openaiKeySet: boolean; providers: string[]; tools: ToolSettings }>('/settings'),
   setApiKey: (provider: string, apiKey: string, extra?: { baseUrl?: string; model?: string }) =>
     req<{ ok: boolean; provider: string; keySet: boolean }>('/settings', json('POST', { provider, apiKey, ...extra })),
+  saveTools: (tools: ToolSettings) =>
+    req<{ ok: boolean }>('/settings', json('POST', { tools })),
   health: () => req<{ ok: boolean; llm: string }>('/health'),
   listProjects: () => req<ProjectSummary[]>('/projects'),
   createProject: (appName?: string, targetUrl?: string) =>
@@ -117,6 +126,8 @@ export const api = {
   createPR: (id: string, repoUrl?: string) =>
     req<{ url: string; number: number; branch: string }>(`/projects/${id}/pr`, json('POST', { repoUrl })),
   stories: (id: string) => req<{ stories: unknown }>(`/projects/${id}/stories`, { method: 'POST' }),
+  importStories: (id: string, body: { provider: string; query?: string; repo?: string }) =>
+    req<{ count: number; stories: unknown }>(`/projects/${id}/import-stories`, json('POST', body)),
   testCases: (id: string) => req<{ testCases: unknown }>(`/projects/${id}/test-cases`, { method: 'POST' }),
   analyzeRepo: (id: string, repoUrl: string, appType?: string, teamLanguage?: string) =>
     req<{ repo: unknown; recommendation: Project['recommendation'] }>(

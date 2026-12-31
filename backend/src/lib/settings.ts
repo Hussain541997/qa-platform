@@ -4,7 +4,7 @@ import { config } from '../config.js';
 
 const SETTINGS_FILE = path.resolve(process.cwd(), 'data', 'settings.json');
 
-interface Settings {
+export interface Settings {
   llmProvider?: 'anthropic' | 'openai' | 'custom';
   anthropicApiKey?: string;
   openaiApiKey?: string;
@@ -13,6 +13,21 @@ interface Settings {
   customModel?: string;
   geminiApiKey?: string;
   geminiModel?: string;
+  /** Credentials for external story-import tools (Jira/ADO/Linear/GitHub). */
+  tools?: {
+    jiraBaseUrl?: string;
+    jiraEmail?: string;
+    jiraToken?: string;
+    adoOrg?: string;
+    adoProject?: string;
+    adoPat?: string;
+    linearKey?: string;
+    githubToken?: string;
+  };
+}
+
+export function readSettings(): Settings {
+  return read();
 }
 
 function read(): Settings {
