@@ -1562,15 +1562,15 @@ export default function App() {
                   {f === 'md' ? 'markdown' : f === 'junit' ? 'junit xml' : f}
                 </a>
               ))}
-              <a className="badge" href={api.allureUrl(project.id)} style={{ textDecoration: 'none' }} title="Download allure-results ZIP — unzip then run: npx allure generate allure-results -o report">
-                allure.zip ⬇
+              <a className="badge" href={api.allureUrl(project.id)} target="_blank" rel="noreferrer" style={{ textDecoration: 'none' }}>
+                allure report
+              </a>
+              <a className="badge" href={api.reportUrl(project.id, 'mochawesome')} target="_blank" rel="noreferrer" style={{ textDecoration: 'none' }}>
+                mochawesome report
               </a>
               <a href={api.downloadUrl(project.id)}>
                 <button className="ghost" type="button">⬇ Download project (.zip)</button>
               </a>
-              <span className="muted" style={{ fontSize: 12 }}>
-                Allure: unzip <code>allure-results/</code> and run <code>npx allure generate allure-results -o report</code> — or use the Allure CI plugin.
-              </span>
             </div>
             <div className="action-row">
               <a href={api.reportUrl(project.id)} target="_blank" rel="noreferrer">

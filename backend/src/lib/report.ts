@@ -1,6 +1,6 @@
 import type { Project } from './store.js';
 
-function esc(s: unknown): string {
+export function escapeHtml(s: unknown): string {
   return String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]!));
 }
 
@@ -12,9 +12,9 @@ export function renderReport(project: Project): string {
   const recs = (project.recommendation as Array<{ framework: string; score: number; reasons: string[] }>) ?? [];
 
   const statCard = (label: string, value: unknown, cls = '') =>
-    `<div class="stat ${cls}"><div class="num">${esc(value)}</div><div class="lbl">${esc(label)}</div></div>`;
+    `<div class="stat ${cls}"><div class="num">${escapeHtml(value)}</div><div class="lbl">${escapeHtml(label)}</div></div>`;
 
-  return `<!doctype html><html><head><meta charset="utf-8"><title>QA Report — ${esc(project.appName ?? project.id)}</title>
+  return `<!doctype html><html><head><meta charset="utf-8"><title>QA Report — ${escapeHtml(project.appName ?? project.id)}</title>
 <style>
 body{font-family:system-ui,sans-serif;max-width:960px;margin:40px auto;padding:0 20px;color:#1c2330;background:#f7f8fa}
 h1{margin-bottom:4px}h2{margin-top:36px;border-bottom:2px solid #dfe3ea;padding-bottom:6px}
@@ -30,7 +30,7 @@ pre{background:#0f1115;color:#e6e8ee;padding:16px;border-radius:8px;overflow:aut
 .fail{color:#d92d20;font-size:12px;white-space:pre-wrap}
 </style></head><body>
 <h1>QA Automation Report</h1>
-<p class="muted">${esc(project.appName ?? 'Untitled')} · project <code>${esc(project.id)}</code> · generated ${esc(project.createdAt)}</p>
+<p class="muted">${escapeHtml(project.appName ?? 'Untitled')} · project <code>${escapeHtml(project.id)}</code> · generated ${escapeHtml(project.createdAt)}</p>
 
 <h2>Pipeline summary</h2>
 <div class="grid">
@@ -39,8 +39,8 @@ ${statCard('Test cases', cases.length)}
 ${statCard('Framework', project.framework ?? '—')}
 ${statCard('Generated files', (project.scripts?.length ?? 0) + (project.ci?.length ?? 0))}
 </div>
-${project.targetUrl ? `<p><strong>Target:</strong> ${esc(project.targetUrl)}</p>` : ''}
-${project.pullRequest ? `<p><strong>Pull request:</strong> <a href="${esc(project.pullRequest.url)}">#${esc(project.pullRequest.number)}</a></p>` : ''}
+${project.targetUrl ? `<p><strong>Target:</strong> ${escapeHtml(project.targetUrl)}</p>` : ''}
+${project.pullRequest ? `<p><strong>Pull request:</strong> <a href="${escapeHtml(project.pullRequest.url)}">#${escapeHtml(project.pullRequest.number)}</a></p>` : ''}
 
 <h2>Execution results</h2>
 ${ex?.stats ? `<div class="grid">
@@ -49,19 +49,19 @@ ${statCard('Failed', ex.stats.unexpected, 'err')}
 ${statCard('Flaky', ex.stats.flaky)}
 ${statCard('Skipped', ex.stats.skipped)}
 ${statCard('Duration', `${(ex.stats.durationMs / 1000).toFixed(1)}s`)}
-</div>` : `<p class="muted">${esc(ex?.reason ?? 'Not executed')}</p>`}
-${(ex?.failures?.length ?? 0) > 0 ? `<table><tr><th>Test</th><th>File</th><th>Error</th></tr>${ex!.failures!.map((f) => `<tr><td>${esc(f.title)}</td><td>${esc(f.file)}</td><td class="fail">${esc(f.error)}</td></tr>`).join('')}</table>` : ''}
+</div>` : `<p class="muted">${escapeHtml(ex?.reason ?? 'Not executed')}</p>`}
+${(ex?.failures?.length ?? 0) > 0 ? `<table><tr><th>Test</th><th>File</th><th>Error</th></tr>${ex!.failures!.map((f) => `<tr><td>${escapeHtml(f.title)}</td><td>${escapeHtml(f.file)}</td><td class="fail">${escapeHtml(f.error)}</td></tr>`).join('')}</table>` : ''}
 
 <h2>Framework recommendation</h2>
-${recs.length ? `<table><tr><th>Framework</th><th>Score</th><th>Reasons</th></tr>${recs.map((r) => `<tr><td><strong>${esc(r.framework)}</strong></td><td>${esc(r.score)}</td><td>${r.reasons.map(esc).join('<br>')}</td></tr>`).join('')}</table>` : '<p class="muted">None</p>'}
+${recs.length ? `<table><tr><th>Framework</th><th>Score</th><th>Reasons</th></tr>${recs.map((r) => `<tr><td><strong>${escapeHtml(r.framework)}</strong></td><td>${escapeHtml(r.score)}</td><td>${r.reasons.map(escapeHtml).join('<br>')}</td></tr>`).join('')}</table>` : '<p class="muted">None</p>'}
 
 <h2>Traceability</h2>
 <table><tr><th>Story</th><th>Priority</th><th>Test cases</th></tr>
-${stories.map((s) => `<tr><td>${esc(s.id)} — ${esc(s.title ?? s.story?.slice(0, 80))}</td><td>${esc(s.priority)}</td><td>${cases.filter((c) => c.storyId === s.id).length}</td></tr>`).join('')}
+${stories.map((s) => `<tr><td>${escapeHtml(s.id)} — ${escapeHtml(s.title ?? s.story?.slice(0, 80))}</td><td>${escapeHtml(s.priority)}</td><td>${cases.filter((c) => c.storyId === s.id).length}</td></tr>`).join('')}
 </table>
 
 <h2>Generated files</h2>
-${[...(project.scripts ?? []), ...(project.ci ?? [])].map((f) => `<details><summary><code>${esc(f.path)}</code></summary><pre>${esc(f.content)}</pre></details>`).join('')}
+${[...(project.scripts ?? []), ...(project.ci ?? [])].map((f) => `<details><summary><code>${escapeHtml(f.path)}</code></summary><pre>${escapeHtml(f.content)}</pre></details>`).join('')}
 
 <p class="muted" style="margin-top:40px">Generated by QA Platform</p>
 </body></html>`;

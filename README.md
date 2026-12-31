@@ -65,8 +65,9 @@ Stories can be imported from **Jira** (email + API token, JQL), **Azure DevOps**
 
 ## Reports & artifacts
 
-- `GET /projects/:id/report?format=` — `html` (default), `json`, `junit`, `csv`, `md`, `allure`
-- `GET /projects/:id/allure` — ZIP of `allure-results/` (result JSONs + embedded failure screenshots); render with `npx allure generate allure-results -o report`
+- `GET /projects/:id/report?format=` — `html` (default), `json`, `junit`, `csv`, `md`, `allure` (browser report), `mochawesome` (browser report)
+- `GET /projects/:id/allure` — generates and opens the native Allure HTML report in the browser
+- JUnit XML includes individual passed, failed, and skipped test cases and is available from the Reports links for CI import
 - `GET /projects/:id/download` — full project ZIP: specs, page objects, fixtures, CI files, all report formats, Allure results
 - `GET /projects/:id/artifact?name=` — streams traces/videos/screenshots captured on failure
 
@@ -87,6 +88,7 @@ Stories can be imported from **Jira** (email + API token, JQL), **Azure DevOps**
 | `GITLAB_TOKEN` | Private GitLab project analysis |
 | `EXECUTION_REPO_PATH` | Run specs in an external Playwright repo instead of bundled `executor/` |
 | `EXEC_TIMEOUT_MS` | Execution timeout override |
+| Java 8+ | Required to generate the native Allure HTML report |
 
 ## Roadmap
 

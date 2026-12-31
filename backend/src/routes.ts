@@ -24,6 +24,7 @@ import { generateStories, generateTestCases, generateScripts, generateCi, checkS
 import { executeProject } from './lib/execute.js';
 import { healFailures } from './lib/selfheal.js';
 import { reportJson, reportJunit, reportCsv, reportMarkdown, allureResults } from './lib/reports.js';
+import { allureReportFile, renderMochawesomeReport } from './lib/webreports.js';
 import { buildZip } from './lib/zip.js';
 import { activeProvider, providerKeySet, readSettings, saveSettings } from './lib/settings.js';
 import { importStories, PROVIDERS, type StoryProvider, type ToolCredentials } from './lib/integrations.js';
@@ -504,20 +505,6 @@ router.post(
   })
 );
 
-/** Builds a ZIP containing allure-results/ (result JSONs + embedded artifacts). */
-async function allureZip(project: Project): Promise<Buffer> {
-  const { files, attachments } = allureResults(project);
-  const entries: Array<{ name: string; content: string | Buffer }> = files.map((f) => ({ name: f.name, content: f.content }));
-  const base = path.resolve(process.cwd(), 'data', 'artifacts', project.id);
-  for (const a of attachments) {
-    const p = path.resolve(base, a.artifact);
-    if (p.startsWith(base + path.sep) && fsSync.existsSync(p)) {
-      entries.push({ name: `allure-results/${a.source}`, content: await fs.readFile(p) });
-    }
-  }
-  return buildZip(entries);
-}
-
 function sendZip(res: Response, project: Project, zip: Buffer, suffix: string) {
   const name = `${(project.appName ?? project.id).replace(/[^\w-]+/g, '-').toLowerCase()}-${suffix}.zip`;
   res.setHeader('Content-Type', 'application/zip');
@@ -525,10 +512,35 @@ function sendZip(res: Response, project: Project, zip: Buffer, suffix: string) {
   res.send(zip);
 }
 
-router.get('/projects/:id/allure', asyncHandler(async (req, res) => {
+router.get('/projects/:id/allure', (req, res) => {
   const project = projectOr404(req, res);
   if (!project) return;
-  sendZip(res, project, await allureZip(project), 'allure-results');
+  res.redirect(`/api/projects/${encodeURIComponent(project.id)}/allure/report/`);
+});
+
+async function serveAllureReportFile(req: Request, res: Response, fileName: string) {
+  const project = projectOr404(req, res);
+  if (!project) return;
+  const filePath = await allureReportFile(project, fileName);
+  const isFile = await fs.stat(filePath).then((stat) => stat.isFile()).catch(() => false);
+  if (!isFile) {
+    notFound(res, 'Allure report file not found');
+    return;
+  }
+  res.sendFile(filePath);
+}
+
+router.get('/projects/:id/allure/report/', asyncHandler(async (req, res) => {
+  await serveAllureReportFile(req, res, 'index.html');
+}));
+
+router.get('/projects/:id/allure/report/*', asyncHandler(async (req, res) => {
+  const fileName = asTrimmedString(req.params[0], 1000);
+  if (!fileName) {
+    badRequest(res, 'Allure report asset path required');
+    return;
+  }
+  await serveAllureReportFile(req, res, fileName);
 }));
 
 router.get('/projects/:id/report', asyncHandler(async (req, res) => {
@@ -540,13 +552,15 @@ router.get('/projects/:id/report', asyncHandler(async (req, res) => {
       return res.type('application/json').send(reportJson(project));
     case 'junit':
       return res.type('application/xml').send(reportJunit(project));
+    case 'allure':
+      return res.redirect(`/api/projects/${encodeURIComponent(project.id)}/allure`);
+    case 'mochawesome':
+      return res.type('html').send(await renderMochawesomeReport(project));
     case 'csv':
       return res.type('text/csv').send(reportCsv(project));
     case 'md':
     case 'markdown':
       return res.type('text/markdown').send(reportMarkdown(project));
-    case 'allure':
-      return sendZip(res, project, await allureZip(project), 'allure-results');
     default:
       return res.type('html').send(renderReport(project));
   }

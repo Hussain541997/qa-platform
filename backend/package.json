@@ -11,12 +11,14 @@
   },
   "dependencies": {
     "@anthropic-ai/sdk": "^0.71.2",
+    "allure-commandline": "^2.46.2",
     "better-sqlite3": "^13.2.0",
     "cors": "^2.8.5",
     "dotenv": "^16.4.7",
     "express": "^4.21.2",
     "helmet": "^9.0.0",
     "mammoth": "^1.8.0",
+    "mochawesome-report-generator": "^6.3.2",
     "multer": "^2.5.0",
     "pdf-parse": "^1.1.1"
   },
