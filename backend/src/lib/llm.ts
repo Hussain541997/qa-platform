@@ -13,6 +13,24 @@ export function resetClient(): void {
   client = null;
 }
 
+async function callGemini(prompt: string): Promise<string> {
+  const res = await fetch('https://generativelanguage.googleapis.com/v1beta/interactions', {
+    method: 'POST',
+    headers: {
+      'Content-Type': 'application/json',
+      'x-goog-api-key': config.geminiApiKey!
+    },
+    body: JSON.stringify({ model: config.geminiModel, input: prompt }),
+    signal: AbortSignal.timeout(120_000)
+  });
+  if (!res.ok) throw Object.assign(new Error(`Gemini ${res.status}`), { status: res.status });
+  const data = (await res.json()) as { output_text?: string; text?: string; output?: unknown };
+  const text = data.output_text ?? data.text ??
+    (typeof data.output === 'string' ? data.output : JSON.stringify(data.output ?? ''));
+  if (!text) throw new Error('Gemini returned empty response');
+  return text;
+}
+
 async function callOpenAICompatible(prompt: string, baseUrl: string, model: string, apiKey: string): Promise<string> {
   const res = await fetch(`${baseUrl.replace(/\/$/, '')}/chat/completions`, {
     method: 'POST',
@@ -55,8 +73,8 @@ function isRetryable(error: unknown): boolean {
  * demoable end-to-end without a key. Retries transient API failures twice.
  */
 export async function complete(prompt: string, mockFn: () => string): Promise<LlmResult> {
-  const provider = config.llmProvider === 'openai' ? 'openai' : config.llmProvider === 'custom' ? 'custom' : 'anthropic';
-  const key = provider === 'openai' ? config.openaiApiKey : provider === 'custom' ? config.customApiKey : config.anthropicApiKey;
+  const provider = config.llmProvider === 'openai' ? 'openai' : config.llmProvider === 'custom' ? 'custom' : config.llmProvider === 'gemini' ? 'gemini' : 'anthropic';
+  const key = provider === 'openai' ? config.openaiApiKey : provider === 'custom' ? config.customApiKey : provider === 'gemini' ? config.geminiApiKey : config.anthropicApiKey;
   if (!key) return { text: mockFn(), mocked: true };
 
   let lastError: unknown;
@@ -66,7 +84,9 @@ export async function complete(prompt: string, mockFn: () => string): Promise<Ll
         ? await callOpenAICompatible(prompt, 'https://api.openai.com/v1', config.openaiModel, config.openaiApiKey!)
         : provider === 'custom'
           ? await callOpenAICompatible(prompt, config.customBaseUrl ?? 'http://localhost:11434/v1', config.customModel ?? 'llama3.1', config.customApiKey ?? 'ollama')
-          : await (async () => {
+          : provider === 'gemini'
+            ? await callGemini(prompt)
+            : await (async () => {
             const llm = getClient();
             if (!llm) throw new Error('no client');
             const message = await llm.messages.create({

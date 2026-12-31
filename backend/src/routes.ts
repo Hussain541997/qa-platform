@@ -73,12 +73,15 @@ router.get('/settings', (_req, res) => {
 });
 
 router.post('/settings', (req, res) => {
-  const provider = ['openai', 'custom'].includes(req.body?.provider) ? req.body.provider : 'anthropic';
+  const provider = ['openai', 'custom', 'gemini'].includes(req.body?.provider) ? req.body.provider : 'anthropic';
   const patch: Record<string, string> = { llmProvider: provider };
   const key = asTrimmedString(req.body?.apiKey, 500);
   const baseUrl = asHttpUrl(req.body?.baseUrl);
   const model = asTrimmedString(req.body?.model, 100);
-  if (provider === 'custom') {
+  if (provider === 'gemini') {
+    if (key) patch.geminiApiKey = key;
+    if (model) patch.geminiModel = model;
+  } else if (provider === 'custom') {
     if (baseUrl) patch.customBaseUrl = baseUrl;
     if (model) patch.customModel = model;
     if (key) patch.customApiKey = key;

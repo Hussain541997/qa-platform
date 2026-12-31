@@ -10,13 +10,16 @@ export const config = {
   port: Number(process.env.PORT ?? 4000),
   anthropicApiKey: process.env.ANTHROPIC_API_KEY,
   /** LLM provider: 'anthropic' | 'openai' */
-  llmProvider: (process.env.LLM_PROVIDER ?? 'anthropic') as 'anthropic' | 'openai' | 'custom',
+  llmProvider: (process.env.LLM_PROVIDER ?? 'anthropic') as 'anthropic' | 'openai' | 'custom' | 'gemini',
   openaiApiKey: process.env.OPENAI_API_KEY,
   openaiModel: process.env.OPENAI_MODEL ?? 'gpt-4o-mini',
   /** Generic OpenAI-compatible provider (Groq, DeepSeek, Mistral, Ollama…). */
   customBaseUrl: process.env.CUSTOM_LLM_BASE_URL,
   customApiKey: process.env.CUSTOM_LLM_API_KEY,
   customModel: process.env.CUSTOM_LLM_MODEL ?? 'llama-3.3-70b-versatile',
+  /** Google Gemini via Interactions API (AI Studio key). */
+  geminiApiKey: process.env.GEMINI_API_KEY,
+  geminiModel: process.env.GEMINI_MODEL ?? 'gemini-helium',
   anthropicModel: process.env.ANTHROPIC_MODEL ?? 'claude-sonnet-4-5-20250929',
   /** Max characters of PRD text sent to the model. */
   prdMaxChars: Number(process.env.PRD_MAX_CHARS ?? 60_000),

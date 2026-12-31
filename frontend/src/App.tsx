@@ -204,10 +204,13 @@ export default function App() {
                 <option value="anthropic">Claude</option>
                 <option value="openai">OpenAI / Codex</option>
                 <option value="custom">Custom (Groq, DeepSeek, Ollama…)</option>
+                <option value="gemini">Gemini (Google AI Studio)</option>
               </select>
-              {provider === 'custom' && (
+              {(provider === 'custom' || provider === 'gemini') && (
                 <>
-                  <input style={{ width: 170 }} placeholder="Base URL (…/v1)" value={customBase} onChange={(e) => setCustomBase(e.target.value)} />
+                  {provider === 'custom' && (
+                    <input style={{ width: 170 }} placeholder="Base URL (…/v1)" value={customBase} onChange={(e) => setCustomBase(e.target.value)} />
+                  )}
                   <input style={{ width: 140 }} placeholder="Model" value={customModel} onChange={(e) => setCustomModel(e.target.value)} />
                 </>
               )}
@@ -222,7 +225,10 @@ export default function App() {
                 disabled={!apiKey.trim() || busy}
                 onClick={() =>
                   run('Saving API key…', async () => {
-                    await api.setApiKey(provider, apiKey.trim(), provider === 'custom' ? { baseUrl: customBase || undefined, model: customModel || undefined } : undefined);
+                    await api.setApiKey(provider, apiKey.trim(), {
+                      baseUrl: provider === 'custom' ? customBase || undefined : undefined,
+                      model: provider === 'custom' || provider === 'gemini' ? customModel || undefined : undefined
+                    });
                     setKeySet(true);
                     setApiKey('');
                     const h = await api.health();

@@ -11,6 +11,8 @@ interface Settings {
   customBaseUrl?: string;
   customApiKey?: string;
   customModel?: string;
+  geminiApiKey?: string;
+  geminiModel?: string;
 }
 
 function read(): Settings {
@@ -26,6 +28,8 @@ export function loadSettings(): void {
   if (s.customBaseUrl) c.customBaseUrl = s.customBaseUrl;
   if (s.customApiKey) c.customApiKey = s.customApiKey;
   if (s.customModel) c.customModel = s.customModel;
+  if (s.geminiApiKey && !c.geminiApiKey) c.geminiApiKey = s.geminiApiKey;
+  if (s.geminiModel) c.geminiModel = s.geminiModel;
 }
 
 export function saveSettings(patch: Settings): void {
@@ -36,15 +40,18 @@ export function saveSettings(patch: Settings): void {
   for (const k of ['llmProvider', 'anthropicApiKey', 'openaiApiKey', 'customBaseUrl', 'customApiKey', 'customModel'] as const) {
     if (patch[k] !== undefined) c[k] = patch[k];
   }
+  if (patch.geminiApiKey !== undefined) c.geminiApiKey = patch.geminiApiKey;
+  if (patch.geminiModel !== undefined) c.geminiModel = patch.geminiModel;
 }
 
-export function activeProvider(): 'anthropic' | 'openai' | 'custom' {
+export function activeProvider(): 'anthropic' | 'openai' | 'custom' | 'gemini' {
   const p = config.llmProvider;
-  return p === 'openai' || p === 'custom' ? p : 'anthropic';
+  return p === 'openai' || p === 'custom' || p === 'gemini' ? p : 'anthropic';
 }
 
 export function providerKeySet(provider: string): boolean {
   if (provider === 'openai') return Boolean(config.openaiApiKey);
   if (provider === 'custom') return Boolean(config.customApiKey);
+  if (provider === 'gemini') return Boolean(config.geminiApiKey);
   return Boolean(config.anthropicApiKey);
 }
